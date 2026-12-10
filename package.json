@@ -1,0 +1,22 @@
+{
+  "name": "risobraz-assistant",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && node build.mjs",
+    "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
+    "api": "node api/server.mjs",
+    "check": "npm run build && npm test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/chrome": "^0.3.10",
+    "esbuild": "^0.28.2",
+    "jquery": "3.7.1",
+    "jquery-ui-dist": "1.13.3",
+    "jsdom": "^31.0.1",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,137 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { chromium, expect, type Page } from "@playwright/test";
+
+const subject = {id: 44, name: "Дизайн", editable: true, isAttendanceEditable: true};
+const group = {id: 1, name: "351"};
+const period = {id: 7, startDate: "2026-09-01", endDate: "2026-12-31", scheduleSubjects: [subject]};
+
+function freeJournal() {
+  return {
+    students: [{id: 2, lastName: "Тестова", firstName: "Анна", startDate: "2026-09-01", averageScore: 4.25}],
+    lessons: [
+      {id: 1, date: "2026-11-06", duration: 2, plannedLessons: {"9": 2}, tasks: [{id: 15, topic: "Макет"}], markSets: {}},
+      {id: 2, date: "2026-12-04T00:00:00", duration: 2, plannedLessons: {}, tasks: [], markSets: {}},
+    ],
+    workingProgram: {isApproved: true, topics: [{sectionIndex: 1, index: 1, name: "Графика", lessons: [
+      {id: 9, name: "Занятая работа", duration: 2},
+      {id: 10, name: "Свободная работа", duration: 2},
+    ]}]},
+  };
+}
+
+function currentMonday() {
+  const today = new Date();
+  const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 6) % 7));
+  return [monday.getFullYear(), String(monday.getMonth() + 1).padStart(2, "0"), String(monday.getDate()).padStart(2, "0")].join("-");
+}
+
+async function mountSite(page: Page, journal: unknown, onTopic: (body: any) => any, timetableGroup: unknown = group) {
+  const fixture: Record<string, unknown> = {
+    health: {ok: true},
+    session: {authenticated: true, profile: {key: "test", name: "Примеров Иван"}},
+    "gradebook/groups": [group],
+    "gradebook/settings": {},
+    "gradebook/groups/1/entries": [period],
+    "schedule/teachers": [{id: 3, lastName: "Примеров", firstName: "Иван"}],
+    "schedule/timetable": {days: [{date: currentMonday(), lessons: [{lessons: [{studentGroup: timetableGroup, studentGroupId: 1, scheduleSubject: subject}]}]}]},
+    "gradebook/entries/7/subjects/44": journal,
+  };
+  await page.route("**/*", async route => {
+    const {origin, pathname} = new URL(route.request().url());
+    if (origin !== "http://workspace.test") return route.abort();
+    if (pathname.startsWith("/api/")) {
+      const key = pathname.slice(5);
+      if (key === "gradebook/topic") {
+        assert.equal(route.request().method(), "PUT");
+        const answer = onTopic(route.request().postDataJSON());
+        return route.fulfill(answer || {json: {verified: true, lessonId: 2}});
+      }
+      return route.fulfill({status: key in fixture ? 200 : 404, json: fixture[key] ?? {}});
+    }
+    if (!["/", "/app.js", "/ktp-slots.js", "/styles.css"].includes(pathname)) return route.abort();
+    await route.fulfill({path: resolve("api/public", pathname === "/" ? "index.html" : pathname.slice(1))});
+  });
+  await page.goto("http://workspace.test/");
+  await expect(page.getByLabel("Преподаватель", {exact: true})).toHaveValue("3");
+  await page.getByRole("button", {name: /Открыть журнал/}).first().click();
+  await expect(page.getByRole("rowheader")).toContainText("Тестова Анна");
+}
+
+test("Выдать занятие подбирает свободную дату и подходящую работу, причина блокировки видна", async () => {
+  const browser = await chromium.launch({channel: "chromium"});
+  try {
+    const page = await browser.newPage();
+    let sent: any = null;
+    await mountSite(page, freeJournal(), body => { sent = body; }, {name: "351"});
+
+    await page.getByRole("button", {name: "Выдать занятие", exact: true}).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(page.getByLabel("Дата занятия")).toHaveValue("lesson/2");
+    await expect(page.getByLabel("Дата занятия").locator("option:checked")).toContainText("04.12.2026 · свободно 2 ч");
+    await expect(page.getByLabel("Работа по КТП")).toHaveValue("10");
+    await expect(page.getByLabel("Работа по КТП").locator("option")).toHaveCount(1);
+    await expect(page.getByLabel("Часы")).toHaveValue("2");
+    await expect(page.getByLabel("Срок задания")).toHaveValue("2026-12-11");
+    await expect(page.locator(".dialog-status")).toHaveText("Свободно на паре: 2 ч. У работы осталось 2 ч.");
+    await expect(page.getByRole("button", {name: "Подтвердить выдачу"})).toBeEnabled();
+
+    await page.getByLabel("Часы").fill("3");
+    await expect(page.locator(".dialog-status")).toHaveText("Введите целое число от 1 до 2 ч.");
+    await expect(page.getByRole("button", {name: "Подтвердить выдачу"})).toBeDisabled();
+    await page.getByLabel("Часы").fill("2");
+    await expect(page.getByRole("button", {name: "Подтвердить выдачу"})).toBeEnabled();
+
+    await page.getByRole("button", {name: "Подтвердить выдачу"}).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    assert.deepEqual(sent, {
+      group: 1, entry: 7, subject: 44, slotKey: "lesson/2", lesson: 2,
+      activity: 10, name: "Свободная работа", date: "2026-12-04T00:00:00",
+      expected: {}, issued: 0, hours: 2, deadline: "2026-12-11",
+    });
+  } finally { await browser.close(); }
+});
+
+test("Выдать занятие без свободных пар объясняет отказ и не включает подтверждение", async () => {
+  const browser = await chromium.launch({channel: "chromium"});
+  try {
+    const page = await browser.newPage();
+    await mountSite(page, {
+      students: [{id: 2, lastName: "Тестова", firstName: "Анна", startDate: "2026-09-01", averageScore: 4.25}],
+      lessons: [{id: 1, date: "2026-11-06", duration: 2, plannedLessons: {"9": 2}, tasks: [], markSets: {}}],
+      workingProgram: {isApproved: true, topics: [{sectionIndex: 1, index: 1, name: "Графика", lessons: [
+        {id: 9, name: "Занятая работа", duration: 2},
+      ]}]},
+    }, () => assert.fail("Сохранение не должно вызываться"));
+
+    await page.getByRole("button", {name: "Выдать занятие", exact: true}).click();
+    await expect(page.getByLabel("Дата занятия")).toBeDisabled();
+    await expect(page.getByLabel("Работа по КТП")).toBeDisabled();
+    await expect(page.locator(".dialog-status")).toHaveText(
+      "В журнале нет свободных пар для выдачи. Проверьте расписание и уже выданные часы."
+    );
+    await expect(page.getByRole("button", {name: "Подтвердить выдачу"})).toBeDisabled();
+  } finally { await browser.close(); }
+});
+
+test("Отказ портала остаётся на экране и не подменяется обычной подсказкой", async () => {
+  const browser = await chromium.launch({channel: "chromium"});
+  try {
+    const page = await browser.newPage();
+    await mountSite(page, freeJournal(), () => ({
+      status: 409,
+      json: {error: "Пара уже заполнена, неоднозначна или изменилась. Обновите журнал."},
+    }));
+
+    await page.getByRole("button", {name: "Выдать занятие", exact: true}).click();
+    await page.getByRole("button", {name: "Подтвердить выдачу"}).click();
+    await expect(page.locator(".dialog-status")).toHaveText(
+      "Пара уже заполнена, неоднозначна или изменилась. Обновите журнал."
+    );
+    await expect(page.getByLabel("Часы")).toBeDisabled();
+    await expect(page.getByRole("button", {name: "Подтвердить выдачу"})).toBeDisabled();
+    await expect(page.getByRole("button", {name: "Перечитать журнал"})).toBeEnabled();
+  } finally { await browser.close(); }
+});

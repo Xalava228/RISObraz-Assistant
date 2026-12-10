@@ -1,0 +1,330 @@
+import { randomBytes } from "node:crypto";
+import { publicAsset } from "./public-assets.mjs";
+import { createServer } from "node:http";
+import { isIP } from "node:net";
+import { PortalClient, PortalError } from "./portal-client.mjs";
+import { saveGrade } from "./save-grade.mjs";
+import { issueTopic } from "./issue-topic.mjs";
+import { addTask } from "./add-task.mjs";
+
+const HOST = "127.0.0.1";
+const PORT = Number(process.env.RISOBRAZ_API_PORT || 4179);
+const SESSION_COOKIE = "ris_session";
+const SESSION_TTL_MS = 8 * 60 * 60 * 1_000;
+const MAX_BODY_BYTES = 16 * 1024;
+const publicOrigin = process.env.RISOBRAZ_PUBLIC_ORIGIN?.trim() || "";
+const publicUrl = publicOrigin ? new URL(publicOrigin) : null;
+const useFunnel = process.env.RISOBRAZ_PUBLIC_PROXY === "tailscale";
+if (publicUrl && (publicUrl.protocol !== "https:" || publicUrl.origin !== publicOrigin)) {
+  throw new Error("RISOBRAZ_PUBLIC_ORIGIN должен быть HTTPS-адресом без пути.");
+}
+if (useFunnel && !publicUrl?.hostname.endsWith(".ts.net")) {
+  throw new Error("Для Tailscale Funnel укажите HTTPS-адрес в домене ts.net.");
+}
+const sessions = new Map();
+const loginAttempts = new Map();
+const LOGIN_WINDOW_MS = 60_000;
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, session] of sessions) {
+    if (session.expiresAt <= now || !session.client.authenticated) sessions.delete(id);
+  }
+  for (const [key, attempts] of loginAttempts) {
+    if (attempts.resetAt <= now) loginAttempts.delete(key);
+  }
+}, LOGIN_WINDOW_MS).unref();
+
+function sendJson(response, status, value, headers = {}) {
+  response.writeHead(status, {
+    "Cache-Control": "no-store",
+    "Content-Type": "application/json; charset=utf-8",
+    "X-Content-Type-Options": "nosniff",
+    ...headers,
+  });
+  response.end(JSON.stringify(value));
+}
+
+function readCookie(request, name) {
+  const header = request.headers.cookie || "";
+  for (const part of header.split(";")) {
+    const separator = part.indexOf("=");
+    if (separator < 0 || part.slice(0, separator).trim() !== name) continue;
+    return part.slice(separator + 1).trim();
+  }
+  return "";
+}
+
+function currentSession(request) {
+  const id = readCookie(request, SESSION_COOKIE);
+  const session = sessions.get(id);
+  if (!id || !session) return undefined;
+  if (!session.client.authenticated) {
+    sessions.delete(id);
+    return undefined;
+  }
+  if (session.expiresAt <= Date.now()) {
+    sessions.delete(id);
+    return undefined;
+  }
+  session.expiresAt = Date.now() + SESSION_TTL_MS;
+  return { id, ...session };
+}
+
+function sessionCookie(request, id = "") {
+  const secure = isPublicRequest(request) ? "; Secure" : "";
+  const age = id ? SESSION_TTL_MS / 1_000 : 0;
+  return `${SESSION_COOKIE}=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}${secure}`;
+}
+
+function isPublicRequest(request) {
+  return Boolean(publicUrl && request.headers.host === publicUrl.host);
+}
+
+function requestOrigin(request) {
+  return isPublicRequest(request) ? publicOrigin : `http://${request.headers.host}`;
+}
+
+function checkRequest(request, response) {
+  const host = request.headers.host || "";
+  const port = server.address().port;
+  const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+  if (!allowedHosts.has(host) && !isPublicRequest(request)) {
+    sendJson(response, 421, { error: "Откройте приложение по локальному адресу." });
+    return false;
+  }
+
+  const origin = request.headers.origin;
+  if (origin && origin !== requestOrigin(request)) {
+    sendJson(response, 403, { error: "Недопустимый источник запроса." });
+    return false;
+  }
+  return true;
+}
+
+function requireSameOrigin(request) {
+  if (request.headers.origin !== requestOrigin(request)) {
+    throw new PortalError("Откройте приложение и повторите действие.", 403);
+  }
+}
+
+function allowPublicLogin(request, response) {
+  if (!isPublicRequest(request)) return true;
+  // The loopback reverse proxy sets this header from the incoming connection.
+  const ip = useFunnel ? request.headers["x-forwarded-for"] : request.headers["x-real-ip"];
+  if (useFunnel && request.headers["x-forwarded-proto"] !== "https") {
+    throw new PortalError("Откройте приложение по HTTPS.", 403);
+  }
+  if (typeof ip !== "string" || !isIP(ip)) {
+    throw new PortalError("Сервер входа ещё не настроен.", 503);
+  }
+  const now = Date.now();
+  function attemptsFor(key) {
+    const saved = loginAttempts.get(key);
+    if (saved && saved.resetAt > now) return saved;
+    const bucket = { count: 0, resetAt: now + LOGIN_WINDOW_MS };
+    loginAttempts.set(key, bucket);
+    return bucket;
+  }
+  const globalAttempts = attemptsFor("global");
+  if (globalAttempts.count < 120) {
+    const ipAttempts = attemptsFor(ip);
+    if (ipAttempts.count < 10) {
+      globalAttempts.count++;
+      ipAttempts.count++;
+      return true;
+    }
+  }
+  sendJson(response, 429, { error: "Слишком много попыток входа. Попробуйте через минуту." }, {
+    "Retry-After": "60",
+  });
+  return false;
+}
+
+async function readJson(request) {
+  const mediaType = request.headers["content-type"]?.split(";")[0].trim().toLowerCase();
+  if (mediaType !== "application/json") {
+    throw new PortalError("Ожидается запрос в формате JSON.", 415);
+  }
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of request) {
+    length += chunk.length;
+    if (length > MAX_BODY_BYTES) throw new PortalError("Слишком большой запрос.", 413);
+    chunks.push(chunk);
+  }
+  if (!length) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new PortalError("Некорректный JSON.", 400);
+  }
+}
+
+function numericId(value) {
+  if (!/^\d{1,12}$/.test(value)) return undefined;
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined;
+}
+
+function validDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+async function sendStatic(response, pathname) {
+  const asset = await publicAsset(pathname);
+  if (!asset) return sendJson(response, 404, { error: "Страница не найдена." });
+  response.writeHead(200, {
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self'",
+    "Content-Length": asset.body.length,
+    "Content-Type": asset.type,
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+  });
+  response.end(asset.body);
+}
+
+async function handleApi(request, response, url) {
+  const { pathname } = url;
+
+  if (pathname === "/api/health" && request.method === "GET") {
+    sendJson(response, 200, { ok: true, mode: "local" });
+    return;
+  }
+
+  if (pathname === "/api/session" && request.method === "GET") {
+    const session = currentSession(request);
+    sendJson(response, 200, { authenticated: Boolean(session), profile:session?.client.profile });
+    return;
+  }
+
+  if (pathname === "/api/session" && request.method === "POST") {
+    requireSameOrigin(request);
+    if (!allowPublicLogin(request, response)) return;
+    const body = await readJson(request);
+    const client = new PortalClient();
+    await client.login(body.login, body.password);
+    const id = randomBytes(32).toString("base64url");
+    sessions.set(id, { client, expiresAt: Date.now() + SESSION_TTL_MS });
+    sendJson(response, 201, { authenticated: true, profile:client.profile }, { "Set-Cookie": sessionCookie(request, id) });
+    return;
+  }
+
+  if (pathname === "/api/session" && request.method === "DELETE") {
+    requireSameOrigin(request);
+    const active = currentSession(request);
+    if (active) {
+      sessions.delete(active.id);
+      try {
+        await active.client.logout();
+      } catch {
+        // Clear the local session even when the portal cannot be reached.
+      }
+    }
+    sendJson(response, 200, { authenticated: false }, { "Set-Cookie": sessionCookie(request) });
+    return;
+  }
+
+  const active = currentSession(request);
+  if (!active) {
+    sendJson(response, 401, { error: "Войдите в RISОбраз." });
+    return;
+  }
+
+  if ((["/api/gradebook/grade","/api/gradebook/topic"].includes(pathname) && request.method === "PUT") ||
+      (pathname === "/api/gradebook/task" && request.method === "POST")) {
+    requireSameOrigin(request);
+    sendJson(response, 200, await (pathname.endsWith("/topic") ? issueTopic : pathname.endsWith("/task") ? addTask : saveGrade)(active.client, await readJson(request)));
+    return;
+  }
+  if (pathname === "/api/gradebook/settings" && request.method === "GET") {
+    sendJson(response, 200, await active.client.getGradebookSettings());
+    return;
+  }
+  if (pathname === "/api/gradebook/groups" && request.method === "GET") {
+    sendJson(response, 200, await active.client.getGradebookGroups());
+    return;
+  }
+  if (pathname === "/api/schedule/teachers" && request.method === "GET") {
+    sendJson(response, 200, await active.client.getScheduleTeachers());
+    return;
+  }
+  if (pathname === "/api/schedule/timetable" && request.method === "GET") {
+    const teacherId = numericId(url.searchParams.get("teacherId") || "");
+    const dayFrom = url.searchParams.get("from") || "";
+    const dayTo = url.searchParams.get("to") || "";
+    const from = Date.parse(`${dayFrom}T00:00:00.000Z`);
+    const to = Date.parse(`${dayTo}T00:00:00.000Z`);
+    if (
+      !teacherId ||
+      !validDate(dayFrom) ||
+      !validDate(dayTo) ||
+      to < from ||
+      to - from > 30 * 24 * 60 * 60 * 1_000
+    ) {
+      throw new PortalError("Проверьте преподавателя и даты расписания.", 400);
+    }
+    sendJson(response, 200, await active.client.getTeacherTimetable(teacherId, dayFrom, dayTo));
+    return;
+  }
+
+  let match = pathname.match(/^\/api\/gradebook\/groups\/([^/]+)\/entries$/);
+  if (match && request.method === "GET") {
+    const groupId = numericId(match[1]);
+    if (!groupId) throw new PortalError("Некорректный идентификатор группы.", 400);
+    sendJson(response, 200, await active.client.getGroupEntries(groupId));
+    return;
+  }
+
+  match = pathname.match(/^\/api\/gradebook\/entries\/([^/]+)\/subjects\/([^/]+)$/);
+  if (match && request.method === "GET") {
+    const entryId = numericId(match[1]);
+    const subjectId = numericId(match[2]);
+    if (!entryId || !subjectId) throw new PortalError("Некорректный идентификатор предмета.", 400);
+    sendJson(response, 200, await active.client.getSubjectJournal(entryId, subjectId));
+    return;
+  }
+
+  sendJson(response, 404, { error: "Метод API не найден." });
+}
+
+const server = createServer(async (request, response) => {
+  if (!checkRequest(request, response)) return;
+
+  try {
+    const url = new URL(request.url || "/", requestOrigin(request));
+    if (url.pathname.startsWith("/api/")) {
+      await handleApi(request, response, url);
+      return;
+    }
+    if (request.method !== "GET") {
+      sendJson(response, 405, { error: "Метод не поддерживается." });
+      return;
+    }
+    await sendStatic(response, url.pathname);
+  } catch (error) {
+    if (error instanceof PortalError) {
+      sendJson(response, error.status, { error: error.message });
+      return;
+    }
+    sendJson(response, 502, { error: "Не удалось получить ответ от RISОбраз." });
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  process.stdout.write(`RISОбраз API открыт на http://${HOST}:${server.address().port}\n`);
+  process.stdout.write("Сессии и cookies хранятся только в памяти этого процесса.\n");
+});
+
+function stop() {
+  for (const session of sessions.values()) void session.client.logout().catch(() => {});
+  sessions.clear();
+  server.close(() => process.exit(0));
+}
+
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);

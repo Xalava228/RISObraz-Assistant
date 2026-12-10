@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "RISОбраз Assistant",
+  "description": "Расписание, журнал успеваемости и каталог учебных групп RISОбраз.",
+  "version": "0.6.0",
+  "action": {
+    "default_title": "Моё расписание RISОбраз"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://prof.obramur.ru/*"
+      ],
+      "js": [
+        "portal.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'"
+  },
+  "permissions": [
+    "storage"
+  ]
+}

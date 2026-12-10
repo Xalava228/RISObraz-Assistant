@@ -1,0 +1,9 @@
+node_modules/
+api/*.env
+.playwright-cli/
+output/
+/dist/
+/.impeccable/
+/RISObraz-Assistant-*.zip
+.env
+.env.*

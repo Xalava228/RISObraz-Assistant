@@ -1,0 +1,8 @@
+services:
+  - type: web
+    name: risobraz-preview
+    runtime: node
+    plan: free
+    buildCommand: node --check api/preview.mjs
+    startCommand: node api/preview.mjs
+    healthCheckPath: /api/health

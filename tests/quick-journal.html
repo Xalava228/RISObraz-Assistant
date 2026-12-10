@@ -1,0 +1,200 @@
+<!doctype html><meta charset="utf-8" /><title>Учебный журнал стенда</title>
+<style>
+  .viewport {
+    display: flex;
+    width: 720px;
+    height: 220px;
+  }
+  .students {
+    width: 140px;
+  }
+  .days {
+    display: flex;
+  }
+  .lesson {
+    width: 100px;
+    height: 190px;
+  }
+  .mark {
+    display: block;
+    height: 28px;
+  }
+  .panel-right {
+    width: 400px;
+  }
+  .item {
+    height: 30px;
+  }
+  .child-window {
+    position: fixed;
+    inset: 0;
+    background: white;
+    z-index: 10;
+  }
+</style>
+<script src="/test-jquery.js"></script>
+<script src="/test-jquery-ui.js"></script>
+<body>
+  <main></main>
+  <script>
+    const date = new Date();
+    const day = date.getDate();
+    const month = date.toLocaleDateString("ru-RU", { month: "short" });
+    const fullDate = date.toLocaleDateString("ru-RU", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+    const students = ["Студент А", "Студент Б"];
+    const state = () =>
+      JSON.parse(
+        localStorage.getItem("test-journal") ||
+          '{"grade":"4","absence":"","reason":"","hours":0,"writes":0}',
+      );
+    const save = (s) => {
+      s.writes++;
+      localStorage.setItem("test-journal", JSON.stringify(s));
+      render();
+    };
+    function modal(who, markup) {
+      const win = document.createElement("section");
+      win.className = "child-window visible";
+      win.innerHTML =
+        '<div class="litebox"><h1>' +
+        who +
+        '</h1><aside class="huge">' +
+        fullDate +
+        "</aside>" +
+        markup +
+        "</div>";
+      document.body.append(win);
+      return win;
+    }
+    function editMark(index) {
+      const s = state();
+      const win = modal(
+        students[index],
+        '<form name="formMarks" x-ng-submit="submit(formMarks)"><select name="absenceType" x-ng-model="markSet.absenceType"><option value="">Был</option><option value="unexcused">Пропуск по неуважительной причине</option></select><input name="absenceReason" x-ng-model="markSet.absenceReason"><ul class="grade-list"><li x-ng-repeat="task in lesson.tasks"><div class="td"><small>Практика</small><p>Тестовая работа</p></div><ins class="grade-edit editable" x-ng-model="marks[task.id]"><dl><dt></dt></dl><input readonly x-ng-keydown="keydown($event)"></ins></li></ul><span class="grade-keyboard" x-ng-click="toggleKeyboard()">Ввод с клавиатуры</span><button type="submit">Сохранить</button></form>',
+      );
+      const f = win.querySelector("form"),
+        g = f.querySelector("[readonly]"),
+        widget = f.querySelector(".grade-edit");
+      g.value = index ? s.grade : "3";
+      widget.querySelector("dt").textContent = g.value;
+      f.querySelector(".grade-keyboard").onclick = () => {
+        widget.innerHTML = "<dl><dt>" + g.value + "</dt><dd></dd></dl>";
+        for (const value of ["2", "3", "4", "5", "Зачёт", "Незачёт", ""]) {
+          const option = document.createElement("span");
+          option.className = "grade";
+          option.setAttribute("x-ng-click", "setMark(markRating)");
+          option.textContent = value;
+          option.onclick = () => {
+            g.value = value;
+            widget.querySelector("dt").textContent = value;
+          };
+          widget.querySelector("dd").append(option);
+        }
+      };
+      g.onkeydown = (e) => {
+        if ([50, 51, 52, 53].includes(e.keyCode))
+          g.value = String(e.keyCode - 48);
+        if (e.keyCode === 46) g.value = "";
+      };
+      f.absenceType.value = s.absence;
+      f.absenceReason.value = s.reason;
+      f.absenceReason.disabled = !s.absence;
+      f.absenceType.onchange = () => {
+        f.absenceReason.disabled = !f.absenceType.value;
+      };
+      f.onsubmit = (e) => {
+        e.preventDefault();
+        if (localStorage.getItem("test-skip-save")) {
+          win.remove();
+          return;
+        }
+        if (index !== 1) throw Error("Неверная строка");
+        s.grade = g.value;
+        s.absence = f.absenceType.value;
+        s.reason = f.absenceReason.value;
+        win.remove();
+        save(s);
+      };
+    }
+    function editTopic() {
+      const win = modal(
+        "Занятие",
+        '<form name="formLesson" x-ng-submit="submit(formLesson)"><ul><li x-ng-repeat="plannedLesson in plannedLessons"><data class="text">Векторная графика</data><input type="number" min="1" name="duration" value="2" x-ng-model="plannedLesson.duration"></li></ul><input type="text" name="completionDate" value="10.12.2026" required x-ng-model="lesson.completionDate"><button type="submit">Сохранить</button></form>',
+      );
+      const f = win.querySelector("form");
+      f.onsubmit = (e) => {
+        e.preventDefault();
+        const s = state();
+        s.hours = Number(f.duration.value);
+        s.due = f.completionDate.value;
+        win.remove();
+        save(s);
+      };
+    }
+    function render() {
+      const main = document.querySelector("main");
+      if (location.hash === "#/gradebook") {
+        main.innerHTML = '<a href="#/gradebook/111">Группа X</a>';
+        return;
+      }
+      const s = state();
+      main.innerHTML =
+        '<h1>Журнал группы X</h1><div class="gradebook-layout"><div class="toolbar"><dl class="subject"><dt>Дизайн</dt></dl><div class="gradebook-teacher"><span>Крахмалёв Б.Р.</span></div></div><div class="gradebook"><div class="viewport"><div class="students">' +
+        students
+          .map(
+            (n) =>
+              '<div class="rowStudent"><span class="name">' +
+              n +
+              "</span></div>",
+          )
+          .join("") +
+        '</div><div class="days"><div class="lesson active" x-ui-droppable="{data: lesson, scrollable: true}"><div class="head" x-ng-click="selectLesson(lesson)"><span class="date"><span class="day">' +
+        day +
+        '</span> <span class="month">' +
+        month +
+        '</span></span></div><div class="topic">' +
+        (s.hours ? "Векторная графика" : "") +
+        '</div><ins class="mark" x-ng-click="editMarkSet(student, lesson)"><mark>3</mark></ins><ins class="mark" x-ng-click="editMarkSet(student, lesson)">' +
+        (s.absence ? "<absence>НБ</absence>" : "") +
+        (s.grade ? "<mark>" + s.grade + "</mark>" : "") +
+        '</ins></div></div></div></div><dl class="panel-right"><dt class="tabs"><a>Занятие</a><a class="active">Темы КТП</a></dt><dd class="view"><p><select x-ng-model="gradebook.workingProgram.selectedTopic"><option>Тема 1.6 (' +
+        s.hours +
+        ' из 2 ч.)</option></select></p><b>Графика</b><ul><li class="item" x-ng-repeat="plannedLesson in gradebook.workingProgram.selectedTopic.lessons"><p class="info"><span class="label">Практика</span><span>Векторная графика</span></p><span class="suffix">' +
+        s.hours +
+        " из 2 ч.</span></li></ul></dd></dl></div>";
+      const head = main.querySelector(".head");
+      head.onclick = () => {
+        head.parentElement.classList.add("selected");
+      };
+      if (s.hours) {
+        const row = document.createElement("li");
+        row.setAttribute(
+          "x-ng-repeat",
+          "(thematicPlanLessonId, duration) in selectedLesson.plannedLessons",
+        );
+        row.innerHTML =
+          '<data class="text">Векторная графика</data><data class="suffix">' +
+          s.hours +
+          " ч.</data>";
+        main.querySelector(".panel-right").append(row);
+      }
+      main
+        .querySelectorAll(".mark")
+        .forEach((m, i) => (m.onclick = () => editMark(i)));
+      $(".item").draggable({ helper: "clone", distance: 3 });
+      $(".lesson").droppable({
+        hoverClass: "drop",
+        tolerance: "pointer",
+        drop: (_, ui) => {
+          if (ui.draggable.is(".item")) editTopic();
+        },
+      });
+    }
+    window.onhashchange = render;
+    render();
+  </script>
+</body>

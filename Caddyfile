@@ -1,0 +1,6 @@
+{$RISOBRAZ_PUBLIC_ORIGIN} {
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy 127.0.0.1:4179 {
+		header_up X-Real-IP {remote_host}
+	}
+}
