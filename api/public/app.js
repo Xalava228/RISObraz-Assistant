@@ -225,7 +225,7 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
     permissions.hidden = false;
     permissions.textContent = editable ? "Оценки" : subject.isAttendanceEditable ? "Посещаемость" : "Просмотр";
     const journalTools = create("div", "journal-tools");
-    journalTools.append(create("p", "read-only-note", editable ? "Откройте ячейку для редактирования отметки." : subject.isAttendanceEditable ? "Откройте ячейку, чтобы отметить посещаемость." : "Предмет открыт для просмотра."));
+    journalTools.append(create("p", "read-only-note", editable ? directTip : subject.isAttendanceEditable ? "Откройте ячейку, чтобы отметить посещаемость." : "Предмет открыт для просмотра."));
     content.append(journalTools);
     const model = data?.gradebook || data?.data?.gradebook || data?.data || data;
     const recorded = recordedLessons(model);
@@ -246,9 +246,9 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
       if (version !== journalVersion) return;
       gradeDialog(student, lesson, {
         ...address, editable, attendance,
-      }, journal => openSubject(entryId, subject, group, true, pairDate, null, journal));
+      }, journal => context.refresh(null, journal), table.quick?.directGrade);
     } : undefined, context, position, savedId);
-    resizeJournal = table?.layout;
+    activeGradebook = table;
     if (table) {
       content.append(table.wrapper);
       table.layout();
@@ -386,10 +386,29 @@ async function verifiedMark(payload) {
   return result.journal;
 }
 
-// The shortcut is opt-in and only handles unfilled assignments. Corrections use the full editor.
+const directTip = "Наведите на ячейку и нажмите 2–5 для записи. Клик откроет редактор.";
+function editableField(element) {
+  return element.isContentEditable || element.matches("input, textarea, select, [role=textbox]");
+}
+
+function isGradeKey(event) {
+  return /^[2-5]$/.test(event.key) && !event.repeat && !event.isComposing &&
+    !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
+}
+
+// Direct corrections are limited to one unambiguous numeric mark, never attendance.
+function directTask(student, lesson) {
+  if (lesson.tasks?.length !== 1 || !canEditCell(student, lesson)) return null;
+  const [task] = lesson.tasks;
+  const set = lesson.markSets?.[student.id];
+  if (set?.absenceType || Object.keys(set?.marks || {}).some(key => key !== String(task.id))) return null;
+  const value = set?.marks?.[task.id]?.value;
+  return value == null || value === "" || /^[2-5]$/.test(markLabel(value)) ? task : null;
+}
+
 function quickEntry({tools, wrapper, table, students, lessons, labels, locate, context}) {
   const toggle = create("button", "secondary-button quick-toggle");
-  const caption = create("span", "", "Быстрый ввод");
+  const caption = create("span", "", "Панель оценок");
   toggle.append(icon("keyboard"), caption);
   toggle.setAttribute("aria-pressed", "false");
   tools.prepend(toggle);
@@ -418,7 +437,78 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
 
   let selected = null;
   let busy = false;
+  // Arm hover only on real pointer movement. A redraw under a stationary mouse must
+  // never move the cursor back from the next student to the just-saved mark.
+  const cells = new WeakMap();
+  let pointed = null;
+  function forgetPointer() {
+    pointed?.button.classList.remove("direct-target");
+    pointed = null;
+  }
+  function bind(button, student, lesson) {
+    cells.set(button, {student, lesson});
+    button.onpointermove = event => {
+      if (event.pointerType !== "mouse" || event.buttons || !bar.hidden || busy ||
+          event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+      if (pointed?.button === button) return;
+      if (editableField(document.activeElement)) return;
+      if (selected) clear();
+      const focused = document.activeElement;
+      if (table.contains(focused) && focused !== button) focused.blur();
+      pointed = {button, x: event.clientX, y: event.clientY};
+      button.classList.add("direct-target");
+    };
+    button.onpointerleave = () => {
+      if (pointed?.button === button) forgetPointer();
+    };
+  }
+
+  function directKey(event) {
+    if (!bar.hidden || busy || !context.current() || journalPanel.inert || document.hidden ||
+        document.querySelector("dialog[open]") || event.defaultPrevented) return;
+    if (event.key === "Escape" || event.key === "Tab") {
+      clear();
+      if (event.key === "Escape" && cells.has(event.target)) event.target.blur();
+      return;
+    }
+    if (!isGradeKey(event) || editableField(event.target)) return;
+    const hovered = pointed?.button;
+    if (hovered && !hovered.contains(document.elementFromPoint(pointed.x, pointed.y))) {
+      forgetPointer();
+      return;
+    }
+    const button = hovered || event.target;
+    const cell = cells.get(button);
+    if (!cell || !table.contains(button)) return;
+    if (!hovered) {
+      const rect = button.getBoundingClientRect();
+      if (rect.bottom <= 0 || rect.top >= window.innerHeight) return;
+    }
+    event.preventDefault();
+    const {student, lesson} = cell;
+    if (!directTask(student, lesson)) {
+      button.click();
+      return;
+    }
+    directGrade(student, lesson, event.key);
+  }
+
+  function directGrade(student, lesson, digit) {
+    const task = directTask(student, lesson);
+    if (!task || busy || !context.current()) return;
+    const current = lesson.markSets?.[student.id]?.marks?.[task.id]?.value;
+    if (gradeClass(current) === gradeClass(grades.get(digit))) {
+      showToast("Уже стоит " + digit + " · " + displayName(student));
+      return;
+    }
+    clear();
+    selected = {student, lesson, task};
+    highlight();
+    submit(grades.get(digit));
+  }
+
   function clear(message = "Выберите пустую ячейку с заданием") {
+    forgetPointer();
     selected = null;
     table.querySelector(".quick-selected")?.classList.remove("quick-selected");
     chooser.hidden = pad.hidden = true;
@@ -427,10 +517,10 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
   }
   function enable(active) {
     toggle.setAttribute("aria-pressed", String(active));
-    caption.textContent = active ? "Завершить ввод" : "Быстрый ввод";
+    caption.textContent = active ? "Завершить ввод" : "Панель оценок";
     tools.querySelector(".read-only-note").textContent = active
       ? "Стрелки вверх и вниз пропускают ячейку. Esc завершает ввод."
-      : "Откройте ячейку для редактирования отметки.";
+      : directTip;
     bar.hidden = !active;
     clear();
   }
@@ -490,9 +580,14 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
 
   async function submit(value) {
     if (busy || !selected?.task || !context.current()) return;
+    const direct = bar.hidden;
     const {student, lesson, task} = selected;
     busy = true;
     hint.textContent = "Сохраняем " + markLabel(value) + " и сверяем с РИСОбразом…";
+    if (direct) {
+      table.querySelector(".quick-selected")?.setAttribute("aria-busy", "true");
+      showToast(hint.textContent);
+    }
     journalPanel.inert = true;
     try {
       const journal = await verifiedMark({
@@ -503,10 +598,11 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
       if (!context.current()) return;
       journalPanel.inert = false;
       await context.refresh(null, journal, {
-        student: student.id, lesson: lesson.id, date: day(lesson), task: task.id, title: taskTitle(task), value,
+        student: student.id, lesson: lesson.id, date: day(lesson), task: task.id, title: taskTitle(task), value, direct,
       });
     } catch (error) {
       if (!context.current()) return;
+      bar.hidden = false;
       clear("Проверьте запись у студента " + displayName(student) + " за " + labels[lessons.indexOf(lesson)]);
       hint.textContent = error.message + " Обновите журнал перед повтором.";
       const reload = create("button", "secondary-button", "Перечитать журнал");
@@ -525,14 +621,15 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
   }
 
   wrapper.addEventListener("keydown", event => {
-    if (bar.hidden || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
-    if (event.key === "Escape" && !toggle.disabled) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+    if (bar.hidden && !selected) return;
+    if (!bar.hidden && event.key === "Escape" && !toggle.disabled) {
       enable(false);
       toggle.focus();
       return;
     }
     if (!selected?.task || !event.target.closest(".quick-selected, .quick-pad")) return;
-    if (grades.has(event.key)) {
+    if (!bar.hidden && grades.has(event.key)) {
       event.preventDefault();
       if (!event.repeat) submit(grades.get(event.key));
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -542,11 +639,12 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
   });
 
   function resume(saved) {
-    enable(true);
+    enable(!saved.direct);
     const student = students.find(s => s.id === saved.student);
     const lesson = lessons.find(l => l.id === saved.lesson && day(l) === saved.date);
     const task = lesson?.tasks?.find(t => t.id === saved.task && taskTitle(t) === saved.title);
     if (!student || !task || lesson.markSets?.[student.id]?.marks?.[task.id]?.value !== saved.value) {
+      bar.hidden = false;
       clear("Проверьте обновлённый журнал перед продолжением.");
       return;
     }
@@ -556,9 +654,9 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
   }
 
   return {
-    clear, highlight, resume,
+    clear, highlight, resume, bind, directKey, directGrade, forgetPointer,
     pick(student, lesson) {
-      if (bar.hidden) return false;
+      if (bar.hidden) { clear(); return false; }
       const tasks = ungradedTasks(student, lesson);
       if (!tasks.length) {
         clear();
@@ -570,7 +668,7 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
   };
 }
 
-function gradeDialog(student, lesson, ids, refresh) {
+function gradeDialog(student, lesson, ids, refresh, directGrade) {
   const dialog = create("dialog", "grade-dialog");
   dialog.setAttribute("aria-label", "Оценка за задание");
   const date = String(lesson.date).slice(0,10);
@@ -685,6 +783,24 @@ function gradeDialog(student, lesson, ids, refresh) {
     a.href = "https://prof.obramur.ru/journal/#/gradebook/" + ids.group;
     a.target = "_blank"; a.rel = "noopener noreferrer";
     dialog.append(create("p","","Для оценки нужно задание. Посещаемость можно отметить отдельно."),a);
+  }
+  if (directGrade && directTask(student, lesson)) {
+    const shortcut = create("p", "grade-shortcut", "Нажмите 2–5, чтобы сразу сохранить оценку.");
+    shortcut.tabIndex = -1;
+    shortcut.autofocus = true;
+    shortcut.onkeydown = event => {
+      if (busy || !isGradeKey(event)) return;
+      event.preventDefault();
+      dialog.close();
+      directGrade(student, lesson, event.key);
+    };
+    shortcut.onblur = () => {
+      // Keep the dialog still while the pointer is pressing a form control.
+      shortcut.textContent = "Проверьте запись перед сохранением.";
+      shortcut.onkeydown = null;
+      shortcut.removeAttribute("tabindex");
+    };
+    dialog.querySelector("h2").after(shortcut);
   }
   dialog.append(actions);
   document.body.append(dialog);
@@ -801,8 +917,11 @@ function lessonStatistics(lessons, options = {}) {
 }
 
 // The journal stays in memory. Change the visible slice without reading or writing the portal.
-let resizeJournal;
-window.addEventListener("resize", () => resizeJournal?.());
+let activeGradebook;
+window.addEventListener("resize", () => activeGradebook?.layout());
+window.addEventListener("blur", () => activeGradebook?.quick?.forgetPointer());
+document.addEventListener("pointerdown", () => activeGradebook?.quick?.forgetPointer(), true);
+document.addEventListener("keydown", event => activeGradebook?.quick?.directKey(event));
 
 function journalPager(name, label, previous, next, onPage) {
   const group = create("div", "journal-pager " + name);
@@ -923,7 +1042,7 @@ function renderGradebookTable(model, edit, context, position, savedId) {
         wrapper.dataset.student = student.id ?? "";
         wrapper.dataset.lesson = lessonKey(lesson);
         if (!quick?.pick(student, lesson)) edit(student, lesson);
-      }));
+      }), quick?.bind);
     if (savedId) {
       const issued = Array.from(table.querySelectorAll(".lesson-column")).find(th => th.dataset.lessonId === String(savedId));
       issued?.classList.add("issued-column");
@@ -948,7 +1067,7 @@ function renderGradebookTable(model, edit, context, position, savedId) {
   return {wrapper, layout, quick};
 }
 
-function fillGradebook(table, students, lessons, labels, availableKeys, context, edit) {
+function fillGradebook(table, students, lessons, labels, availableKeys, context, edit, bind) {
   const head = document.createElement("thead");
   const headerRow = document.createElement("tr");
   const studentHeader = create("th", "student-column", "Студент");
@@ -1021,6 +1140,7 @@ function fillGradebook(table, students, lessons, labels, availableKeys, context,
         const values = Array.from(cell.querySelectorAll(".mark-badge"), badge => badge.textContent);
         button.setAttribute("aria-description", values.join(", ") || "Нет отметок");
         button.append(...Array.from(cell.childNodes), icon("edit"));
+        bind?.(button, student, lesson);
         button.onclick = () => edit(student, lesson);
         cell.append(button);
       }
@@ -1253,7 +1373,7 @@ function formatHours(value) {
 }
 
 function resetJournalControls() {
-  resizeJournal = null;
+  activeGradebook = null;
   journalPanel.querySelector(".journal-issue")?.remove();
   journalPanel.querySelector(".read-only-badge").hidden = true;
 }
@@ -1971,7 +2091,7 @@ function showSection(hash) {
   if (hash === "#journal-panel" && !refreshJournal.hidden) {
     const returning = journalPanel.hidden;
     goToSection("journal-panel", document.querySelector("#journal-title"));
-    if (returning) { resizeJournal?.(); refreshJournal.click(); }
+    if (returning) { activeGradebook?.layout(); refreshJournal.click(); }
   } else if (hash === "#gradebook" || hash === "#journal-panel") {
     goToSection("gradebook", document.querySelector("#catalog-title"));
   } else if (hash === "#schedule") {

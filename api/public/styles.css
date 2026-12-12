@@ -609,6 +609,7 @@ details[open] > summary .disclosure { transform:rotate(180deg); }
 .ktp-plus.missing-topic { color: var(--orange); background: var(--orange-bg); }
 
 
+.journal-tools .read-only-note { flex: 1 1 240px; }
 .quick-toggle { display: inline-flex; align-items: center; gap: 7px; }
 .quick-toggle[aria-pressed="true"] { color: white; background: var(--action); }
 .quick-bar {
@@ -626,6 +627,9 @@ details[open] > summary .disclosure { transform:rotate(180deg); }
 .quick-pad button:hover { outline: 2px solid currentColor; }
 .quick-error { background: var(--red-bg); }
 .quick-error :is(span, strong) { color: var(--red); }
+.grade-shortcut { color: var(--accent); font-size: .9rem; }
+.gradebook-table .edit-mark[aria-busy="true"] { opacity: .65; cursor: progress; }
+.gradebook-table .edit-mark.direct-target,
 .gradebook-table .edit-mark.quick-selected {
   background: var(--selected); color: var(--accent); outline: 2px solid var(--accent);
   outline-offset: -1px; scroll-margin-block: 145px 80px;
