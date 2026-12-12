@@ -10,8 +10,26 @@
     <script src="/theme.js"></script>
     <link rel="stylesheet" href="/styles.css" />
     <script type="module" src="/app.js"></script>
+    <script type="module" src="/waves.js"></script>
   </head>
   <body>
+    <svg class="waves" viewBox="0 0 1600 1000" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id="silk">
+          <stop stop-color="var(--crest)" stop-opacity=".85" />
+          <stop offset=".32" stop-color="var(--blue)" stop-opacity=".19" />
+          <stop offset=".55" stop-color="var(--blue)" stop-opacity=".45" />
+          <stop offset=".78" stop-color="var(--crest)" />
+          <stop offset="1" stop-color="var(--blue)" stop-opacity=".45" />
+        </linearGradient>
+        <linearGradient id="shade" x2="0" y2="1">
+          <stop stop-color="var(--blue)" stop-opacity=".35" />
+          <stop offset=".65" stop-color="var(--blue)" stop-opacity=".04" />
+          <stop offset="1" stop-color="var(--blue)" stop-opacity="0" />
+        </linearGradient>
+      </defs>
+      <g id="ribbons"></g>
+    </svg>
     <aside class="sidebar">
       <a class="brand" href="/" aria-label="RISОбраз Assistant">
         <img class="brand-logo brand-logo-dark" src="/brand.svg" width="1328" height="464" alt="" />
@@ -53,6 +71,9 @@
       <section id="workspace" hidden>
         <section id="home" class="panel home-panel" aria-labelledby="home-title">
           <div class="panel-heading">
+            <svg class="heading-waves" viewBox="640 477 900 252" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+              <use href="#ribbons" />
+            </svg>
             <div><h1 id="home-title">Расписание на сегодня</h1><p id="today-date"></p></div>
             <a class="secondary-button home-schedule-link" href="#gradebook"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/ui-icons.svg#catalog"></use></svg>Группы и предметы</a>
           </div>

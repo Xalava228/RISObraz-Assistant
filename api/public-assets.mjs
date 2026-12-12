@@ -1,11 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 
-const mime = {".html":"text/html", ".css":"text/css", ".js":"text/javascript", ".svg":"image/svg+xml", ".webp":"image/webp"};
+const mime = {".html":"text/html", ".css":"text/css", ".js":"text/javascript", ".svg":"image/svg+xml"};
 const files = new Set([
   "index.html", "styles.css", "app.js", "session.js", "ktp-slots.js", "theme.js",
   "calendar.js", "schedule.js", "timetable.js", "ui.js",
-  "brand.svg", "brand-light.svg", "brand-icon.svg", "ui-icons.svg", "sidebar.webp",
+  "brand.svg", "brand-light.svg", "brand-icon.svg", "ui-icons.svg", "waves.js",
 ]);
 
 // Read the allowlist once so an edit on disk cannot mix two releases in one process.

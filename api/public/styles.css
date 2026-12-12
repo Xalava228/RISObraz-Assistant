@@ -63,7 +63,7 @@
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--canvas); color: var(--ink); }
+body { margin: 0; isolation: isolate; background: var(--canvas); color: var(--ink); }
 button, input, select { font: inherit; }
 a { color: var(--accent); text-underline-offset: .15em; }
 button, a, summary { touch-action: manipulation; }
@@ -94,33 +94,61 @@ button:disabled { cursor: not-allowed; opacity: .56; }
   padding-top: max(10px, env(safe-area-inset-top));
   background: var(--surface); border-bottom: 1px solid var(--line);
 }
-/* Keep the fold in the clear space between navigation and theme controls. */
-@media (forced-colors: none) and (prefers-contrast: no-preference) {
-  .sidebar:has(#workspace-nav:not([hidden]))::before {
-    content: "";
-    position: absolute;
+.waves, .heading-waves { display: none; }
+@media screen and (forced-colors: none) and (prefers-contrast: no-preference) {
+  .waves, .heading-waves {
+    --blue: #2874ed;
+    --crest: #70cfff;
+    --glow: rgb(29 92 209 / 24%);
+    --base: linear-gradient(160deg, #121e32, #0b1424 44%, #091224);
+    display: block;
     pointer-events: none;
     z-index: -1;
-    inset: 320px 0 64px;
-    background: url("/sidebar.webp") center / 100% 100% no-repeat;
-    opacity: .46;
+    stroke-width: .8;
   }
-  [data-theme="light"] .sidebar:has(#workspace-nav:not([hidden]))::before {
-    filter: invert(1) hue-rotate(180deg);
-    opacity: .29;
-    mask-image: linear-gradient(transparent, black 24% 72%, transparent);
+  [data-theme="light"] :is(.waves, .heading-waves) {
+    --blue: #639ef5;
+    --crest: #3174d8;
+    --glow: rgb(110 168 255 / 18%);
+    --base: linear-gradient(160deg, #f8fbff, #eff4fc);
+  }
+  .waves {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    background:
+      radial-gradient(ellipse 42% 42% at 81% 57%, var(--glow), transparent),
+      radial-gradient(ellipse 35% 54% at 3% 52%, var(--glow), transparent),
+      var(--base);
+  }
+  [data-theme="light"] .waves { opacity: .65; }
+  /* Keep the same contours visible over a full journal, below the native dialog. */
+  body:has(.grade-dialog:modal) .waves { z-index: 6; opacity: .84; }
+  .grade-dialog::backdrop { --backdrop: rgb(3 9 19 / 38%); }
+  [data-theme="light"] .grade-dialog::backdrop { --backdrop: rgb(16 32 58 / 22%); }
+  .home-panel .panel-heading { position: relative; isolation: isolate; }
+  .heading-waves {
+    position: absolute;
+    inset: 0 0 auto auto;
+    width: 72%;
+    height: 100%;
+    mask-image: linear-gradient(90deg, transparent, black 68%);
+    opacity: .58;
+    stroke-width: 1.35;
+    background: radial-gradient(ellipse at 68% 30%, var(--glow), transparent 75%);
+  }
+  .sidebar:has(#workspace-nav:not([hidden])) {
+    background: linear-gradient(var(--surface) 10%, color-mix(in srgb, var(--surface) 80%, transparent) 310px,
+      color-mix(in srgb, var(--surface) 18%, transparent) max(55%, 370px), var(--surface));
   }
   @media (max-width: 759px) {
+    .waves > g { transform: translateY(31%) scaleY(.65); }
+    body:has(.grade-dialog:modal) .waves > g { transform: translateY(-13%) scaleY(.55); }
+    .waves, .heading-waves { stroke-width: 1.65; }
+    .heading-waves { opacity: .38; }
     .sidebar:has(#workspace-nav:not([hidden])) {
-      position: relative;
-      z-index: 5;
-    }
-    :root[data-theme] .sidebar:has(#workspace-nav:not([hidden]))::before {
-      inset: 0;
-      background-size: 100% 370%;
-      background-position: center 42%;
-      mask-image: linear-gradient(90deg, transparent 12%, black 55%, transparent 98%);
-      opacity: .22;
+      background: linear-gradient(110deg, var(--surface) 30%, var(--selected));
     }
   }
 }
@@ -466,7 +494,7 @@ body:has(#login-view:not([hidden])) .connection .dot { background: var(--red); }
     padding: 24px 14px; flex-direction: column; align-items: stretch; gap: 28px; overflow-y: auto;
     border-bottom: 0; border-right: 1px solid var(--line);
   }
-  #workspace-nav { position: static; grid-template-columns: 1fr; padding: 0; border: 0; }
+  #workspace-nav { position: static; grid-template-columns: 1fr; padding: 0; border: 0; background: transparent; }
   .nav-item { flex-direction: row; justify-content: flex-start; gap: 12px; min-height: 48px; padding-inline: 13px; font-size: 1rem; }
   .main { margin-left: var(--sidebar-width); padding: 12px clamp(16px, 2.4vw, 36px) 48px; }
 }
