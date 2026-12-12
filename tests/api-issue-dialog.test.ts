@@ -51,7 +51,7 @@ async function mountSite(page: Page, journal: unknown, onTopic: (body: any) => a
       }
       return route.fulfill({status: key in fixture ? 200 : 404, json: fixture[key] ?? {}});
     }
-    if (!["/", "/app.js", "/ktp-slots.js", "/styles.css"].includes(pathname)) return route.abort();
+    if (!["/", "/app.js","/session.js", "/ktp-slots.js", "/styles.css"].includes(pathname)) return route.abort();
     await route.fulfill({path: resolve("api/public", pathname === "/" ? "index.html" : pathname.slice(1))});
   });
   await page.goto("http://workspace.test/#schedule");

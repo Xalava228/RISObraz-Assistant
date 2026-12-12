@@ -1,13 +1,31 @@
 import { createHash } from "node:crypto";
 
+import { stat } from "node:fs/promises";
+import { RequestQueue, retrySeconds } from "./traffic.mjs";
+
+const transport = new RequestQueue(24, 48);
+const busy = () => new PortalError("Слишком много запросов. Подождите несколько секунд.", 429, 3);
+
+export async function assertWritesEnabled() {
+  if (process.env.RISOBRAZ_READ_ONLY !== "1") {
+    try {
+      await stat(new URL("./read-only.flag", import.meta.url));
+    } catch (error) {
+      if (error.code === "ENOENT") return;
+    }
+  }
+  throw new PortalError("Временно доступен только просмотр. Изменения не отправлены.", 503);
+}
+
 const PORTAL_ORIGIN = "https://prof.obramur.ru";
 const REQUEST_TIMEOUT_MS = 20_000;
 
 export class PortalError extends Error {
-  constructor(message, status = 502) {
+  constructor(message, status = 502, retryAfter) {
     super(message);
     this.name = "PortalError";
     this.status = status;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -17,6 +35,9 @@ function splitSetCookieHeader(value) {
 }
 
 export class PortalClient {
+  #queue = new RequestQueue(4, 8);
+  #reads = new Map();
+  #pausedUntil = 0;
   #cookies = new Map();
   #authenticated = false;
   profile = null;
@@ -74,20 +95,20 @@ export class PortalClient {
     return { authenticated: true };
   }
 
-  async logout() {
-    if (this.#authenticated) {
-      try {
-        await this.#request("/services/security/logout", {
-          method: "DELETE",
-          referer: "/security/",
-        });
-      } finally {
-        this.#cookies.clear();
-        this.#authenticated = false;
-      }
-      return;
-    }
+  invalidate() {
+    this.#authenticated = false;
     this.#cookies.clear();
+    this.#reads.clear();
+  }
+
+  async logout() {
+    if (!this.#authenticated) return;
+    // Capture the portal cookie for logout only. Queued work must fail immediately.
+    const request = this.#send("/services/security/logout", {
+      method: "DELETE", referer: "/security/", logout: true,
+    });
+    this.invalidate();
+    await request;
   }
 
   getGradebookSettings() {
@@ -150,7 +171,32 @@ export class PortalClient {
     return this.#request(path, { method: "GET", referer });
   }
 
-  async #request(path, options) {
+  #request(path, options) {
+    // Never share a journal read with a write's precondition or confirmation.
+    const share = options.method === "GET" && (
+      path.startsWith("/services/schedule/timetable/") ||
+      path === "/services/journal/gradebook/student-groups" ||
+      path === "/services/journal/gradebook/settings"
+    );
+    if (share && this.#reads.has(path)) return this.#reads.get(path);
+    const request = this.#queue.run(() => transport.run(async () => {
+      const remaining = this.#pausedUntil - Date.now();
+      if (remaining > 0) throw this.#throttled(Math.ceil(remaining / 1000));
+      if (!options.allowUnauthenticated && options.method !== "GET") await assertWritesEnabled();
+      if (!options.allowUnauthenticated && !this.#authenticated) throw new PortalError("Войдите снова.", 401);
+      return this.#send(path, options);
+    }, busy), busy);
+    if (!share) return request;
+    const pending = request.finally(() => this.#reads.delete(path));
+    this.#reads.set(path, pending);
+    return pending;
+  }
+
+  #throttled(seconds) {
+    return new PortalError("РИСОбраз ограничил запросы. Подождите " + seconds + " с.", 429, seconds);
+  }
+
+  async #send(path, options) {
     const url = new URL(path, PORTAL_ORIGIN);
     if (url.origin !== PORTAL_ORIGIN || !url.pathname.startsWith("/services/")) {
       throw new PortalError("Запрещённый адрес запроса.", 400);
@@ -172,32 +218,38 @@ export class PortalClient {
       );
     }
 
-    let response;
+    let response, raw;
     try {
       response = await fetch(url, {
         method: options.method,
         headers,
         body: options.body,
         redirect: "manual",
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(options.logout ? 5000 : REQUEST_TIMEOUT_MS),
       });
+      if (options.logout) {
+        await response.body?.cancel();
+        return;
+      }
+      if (response.ok) raw = await response.text();
+      else void response.body?.cancel().catch(() => {});
     } catch {
       throw new PortalError("Не удалось связаться с порталом RISОбраз.", 502);
     }
 
+    if (!options.allowUnauthenticated && !this.#authenticated) throw new PortalError("Войдите снова.", 401);
+    if (response.status === 429) {
+      const seconds = retrySeconds(response.headers.get("retry-after"));
+      this.#pausedUntil = Math.max(this.#pausedUntil, Date.now() + seconds * 1000);
+      throw this.#throttled(seconds);
+    }
     this.#rememberCookies(response.headers);
-    const raw = await response.text();
     let data = null;
     if (raw) {
       try {
         data = JSON.parse(raw);
       } catch {
-        if (response.ok) {
-          throw new PortalError(
-            "Портал вернул неожиданный ответ. Проверьте способ входа или срок сессии.",
-            502,
-          );
-        }
+        throw new PortalError("Портал вернул неожиданный ответ. Проверьте способ входа или срок сессии.");
       }
     }
 
@@ -205,8 +257,7 @@ export class PortalClient {
       const redirectedToLogin = response.status >= 300 && response.status < 400;
       const unauthenticated = response.status === 401 || redirectedToLogin;
       if (unauthenticated && !options.allowUnauthenticated) {
-        this.#cookies.clear();
-        this.#authenticated = false;
+        this.invalidate();
       }
       const status = unauthenticated
         ? 401

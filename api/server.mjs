@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { publicAsset } from "./public-assets.mjs";
 import { createServer } from "node:http";
 import { isIP } from "node:net";
-import { PortalClient, PortalError } from "./portal-client.mjs";
+import { RequestBudget } from "./traffic.mjs";
+import { PortalClient, PortalError, assertWritesEnabled } from "./portal-client.mjs";
 import { saveGrade } from "./save-grade.mjs";
 import { issueTopic } from "./issue-topic.mjs";
 import { addTask } from "./add-task.mjs";
@@ -22,13 +23,18 @@ if (useFunnel && !publicUrl?.hostname.endsWith(".ts.net")) {
   throw new Error("Для Tailscale Funnel укажите HTTPS-адрес в домене ts.net.");
 }
 const sessions = new Map();
+const budget = new RequestBudget();
 const loginAttempts = new Map();
 const LOGIN_WINDOW_MS = 60_000;
 
 setInterval(() => {
   const now = Date.now();
+  budget.prune(now);
   for (const [id, session] of sessions) {
-    if (session.expiresAt <= now || !session.client.authenticated) sessions.delete(id);
+    if (session.expiresAt <= now || !session.client.authenticated) {
+      session.client.invalidate();
+      sessions.delete(id);
+    }
   }
   for (const [key, attempts] of loginAttempts) {
     if (attempts.resetAt <= now) loginAttempts.delete(key);
@@ -59,16 +65,29 @@ function currentSession(request) {
   const id = readCookie(request, SESSION_COOKIE);
   const session = sessions.get(id);
   if (!id || !session) return undefined;
-  if (!session.client.authenticated) {
+  if (!session.client.authenticated || session.expiresAt <= Date.now()) {
+    session.client.invalidate();
     sessions.delete(id);
     return undefined;
   }
-  if (session.expiresAt <= Date.now()) {
-    sessions.delete(id);
-    return undefined;
-  }
-  session.expiresAt = Date.now() + SESSION_TTL_MS;
   return { id, ...session };
+}
+
+function sessionView(session) {
+  if (!session) return { authenticated: false };
+  return {
+    authenticated: true, profile: session.client.profile, version: session.version,
+    remainingMs: Math.max(0, session.expiresAt - Date.now()),
+  };
+}
+
+// A second tab may have replaced the HttpOnly cookie since this form opened.
+// The version pins the displayed workspace to its login. It does not grant access.
+function checkVersion(request, session) {
+  const version = request.headers["x-workspace-version"];
+  if ((version || request.method !== "GET") && version !== session.version) {
+    throw new PortalError("Учётная запись изменилась. Откройте журнал заново.", 401);
+  }
 }
 
 function sessionCookie(request, id = "") {
@@ -198,7 +217,7 @@ async function handleApi(request, response, url) {
 
   if (pathname === "/api/session" && request.method === "GET") {
     const session = currentSession(request);
-    sendJson(response, 200, { authenticated: Boolean(session), profile:session?.client.profile });
+    sendJson(response, 200, sessionView(session));
     return;
   }
 
@@ -206,11 +225,17 @@ async function handleApi(request, response, url) {
     requireSameOrigin(request);
     if (!allowPublicLogin(request, response)) return;
     const body = await readJson(request);
+    const previous = currentSession(request);
     const client = new PortalClient();
-    await client.login(body.login, body.password);
+    await client.login(body?.login, body?.password);
+    if (previous) {
+      sessions.delete(previous.id);
+      previous.client.invalidate();
+    }
     const id = randomBytes(32).toString("base64url");
-    sessions.set(id, { client, expiresAt: Date.now() + SESSION_TTL_MS });
-    sendJson(response, 201, { authenticated: true, profile:client.profile }, { "Set-Cookie": sessionCookie(request, id) });
+    const session = { client, version: randomBytes(16).toString("base64url"), expiresAt: Date.now() + SESSION_TTL_MS };
+    sessions.set(id, session);
+    sendJson(response, 201, sessionView(session), { "Set-Cookie": sessionCookie(request, id) });
     return;
   }
 
@@ -218,12 +243,9 @@ async function handleApi(request, response, url) {
     requireSameOrigin(request);
     const active = currentSession(request);
     if (active) {
+      checkVersion(request, active);
       sessions.delete(active.id);
-      try {
-        await active.client.logout();
-      } catch {
-        // Clear the local session even when the portal cannot be reached.
-      }
+      void active.client.logout().catch(() => {});
     }
     sendJson(response, 200, { authenticated: false }, { "Set-Cookie": sessionCookie(request) });
     return;
@@ -235,9 +257,15 @@ async function handleApi(request, response, url) {
     return;
   }
 
+  checkVersion(request, active);
+  const writing = request.method !== "GET";
+  if (writing) requireSameOrigin(request);
+  const wait = budget.retryAfter(active.client.profile.key, writing);
+  if (wait) throw new PortalError("Много запросов. Повторите через " + wait + " с.", 429, wait);
+
   if ((["/api/gradebook/grade","/api/gradebook/topic"].includes(pathname) && request.method === "PUT") ||
       (pathname === "/api/gradebook/task" && request.method === "POST")) {
-    requireSameOrigin(request);
+    await assertWritesEnabled();
     const write = pathname.endsWith("/topic") ? issueTopic : pathname.endsWith("/task") ? addTask : saveGrade;
     const input = await readJson(request);
     const result = await write(active.client, input, {includeJournal: url.searchParams.get("journal") === "1"});
@@ -311,7 +339,8 @@ const server = createServer(async (request, response) => {
     await sendStatic(response, url.pathname);
   } catch (error) {
     if (error instanceof PortalError) {
-      sendJson(response, error.status, { error: error.message });
+      sendJson(response, error.status, { error: error.message },
+        error.retryAfter ? { "Retry-After": String(error.retryAfter) } : {});
       return;
     }
     sendJson(response, 502, { error: "Не удалось получить ответ от RISОбраз." });

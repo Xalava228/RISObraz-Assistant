@@ -1,3 +1,4 @@
+import { activate, api, logout } from "./session.js";
 import {availableSlots, suggestSlot, day, lessonKey, remainingWorks, topicCode} from "./ktp-slots.js";
 const loginView = document.querySelector("#login-view");
 const workspace = document.querySelector("#workspace");
@@ -23,17 +24,6 @@ let todayVersion = 0;
 let appliedTeacher = "";
 let weekOffset = 0;
 let toastTimer;
-
-async function api(path, options = {}) {
-  const response = await fetch(path, {
-    credentials: "same-origin",
-    headers: options.body ? { "Content-Type": "application/json" } : undefined,
-    ...options,
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "Не удалось выполнить запрос.");
-  return data;
-}
 
 function showToast(message) {
   toast.textContent = message;
@@ -165,7 +155,6 @@ async function openGroup(group) {
     subjectList.replaceChildren();
     if (!subjects.length) {
       subjectList.append(create("div", "empty", "В журнале не найдены предметы этой группы."));
-      subjectList.append(jsonDetails(raw, "Ответ портала"));
       return;
     }
     for (const subject of subjects) {
@@ -207,7 +196,7 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
   if (!restore && !pairDate) goToSection("journal-panel", document.querySelector("#journal-title"));
   const content = document.querySelector("#journal-content");
   const position = restore ? content.querySelector(".gradebook-table-wrap")?.dataset : null;
-  if (!restore) resetJournalControls();
+  resetJournalControls();
   const topicsOpen = restore && content.querySelector(".ktp-read-panel")?.open;
   const statistics = restore ? content.querySelector(".lesson-statistics") : null;
   const statisticsOptions = statistics ? {
@@ -228,6 +217,9 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
     journalTools.append(create("p", "read-only-note", editable ? directTip : subject.isAttendanceEditable ? "Откройте ячейку, чтобы отметить посещаемость." : "Предмет открыт для просмотра."));
     content.append(journalTools);
     const model = data?.gradebook || data?.data?.gradebook || data?.data || data;
+    if (!Array.isArray(model?.students) || !Array.isArray(model?.lessons)) {
+      throw new Error("Формат журнала изменился. Для проверки откройте журнал в РИСОбраз.");
+    }
     const recorded = recordedLessons(model);
     content.prepend(journalHoursSummary(recorded, subject), lessonStatistics(recorded, statisticsOptions));
     const attendance = subject.isAttendanceEditable === true;
@@ -241,7 +233,6 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
       current: () => version === journalVersion && !journalPanel.hidden,
       refresh: (id, journal, resume) => openSubject(entryId, subject, group, true, pairDate, id, journal, resume),
     };
-    renderIssueAction(model, ids, context.refresh, pairDate);
     const table = renderGradebookTable(model, editable || attendance ? (student, lesson) => {
       if (version !== journalVersion) return;
       gradeDialog(student, lesson, {
@@ -249,14 +240,14 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
       }, journal => context.refresh(null, journal), table.quick?.directGrade);
     } : undefined, context, position, savedId);
     activeGradebook = table;
+    renderIssueAction(model, ids, context.refresh, pairDate);
     if (table) {
       content.append(table.wrapper);
       table.layout();
       if (resumeGrade && context.current()) table.quick?.resume(resumeGrade);
     }
     else {
-      content.append(create("div", "error-box", "Формат ответа отличается от ожидаемой таблицы журнала. Данные не преобразованы, чтобы не перепутать студентов и отметки."));
-      content.append(jsonDetails(data, "Ответ портала"));
+      content.append(create("div", "empty", model.students.length ? "Занятий пока нет." : "В группе пока нет студентов."));
     }
     const ktp = renderKtp(model,ids,context.refresh,context);
     if (ktp) {
@@ -282,6 +273,7 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
     }
   } catch (error) {
     if (version !== journalVersion) return;
+    resetJournalControls();
     content.replaceChildren(create("div", "error-box", error.message));
   } finally {
     if (!restore && version === journalVersion && document.activeElement?.id === "journal-title") {
@@ -1735,7 +1727,6 @@ function renderSchedule(raw, from, to) {
   scheduleContent.replaceChildren();
   if (!rawDays) {
     scheduleContent.append(create("div", "empty", "Портал не вернул занятия на выбранные даты."));
-    if (raw) scheduleContent.append(jsonDetails(raw, "Ответ портала"));
     return;
   }
   const byDate = new Map();
@@ -2021,15 +2012,6 @@ function renderTeachers(raw) {
   if (!teachers.length) scheduleContent.replaceChildren(create("div", "error-box", "Не удалось загрузить список преподавателей."));
 }
 
-function jsonDetails(value, label) {
-  const details = create("details", "data-inspector");
-  const summary = create("summary", "", label);
-  summary.append(icon("down", "disclosure"));
-  const pre = create("pre", "json-view", JSON.stringify(value, null, 2));
-  details.append(summary, pre);
-  return details;
-}
-
 async function loadGroups() {
   groupList.replaceChildren(create("div", "empty", "Загружаем группы…"));
   try {
@@ -2076,8 +2058,9 @@ loginForm.addEventListener("submit", async (event) => {
       method: "POST",
       body: JSON.stringify({ login: fields.get("login"), password: fields.get("password") }),
     });
-    profile = signed.profile;
     loginForm.reset();
+    if (!activate(signed, true)) return;
+    profile = signed.profile;
     showWorkspace();
   } catch (error) {
     loginMessage.textContent = error.message;
@@ -2139,20 +2122,14 @@ document.querySelector("#current-week").addEventListener("click", () => {
   loadToday();
 });
 
-document.querySelector("#logout").addEventListener("click", async () => {
-  try {
-    await api("/api/session", { method: "DELETE" });
-  } catch (error) {
-    showToast(error.message);
-    return;
-  }
-  location.replace(location.pathname);
-});
+document.querySelector("#logout").addEventListener("click", logout);
 
 try {
   const session = await api("/api/session");
   profile = session.profile;
-  if (session.authenticated) showWorkspace();
+  if (session.authenticated) {
+    if (activate(session)) showWorkspace();
+  }
   else {
     loginView.hidden = false;
     document.querySelector(".topbar").hidden = true;

@@ -4,9 +4,9 @@ import {spawn} from "node:child_process";
 import {once} from "node:events";
 import {chromium,expect} from "@playwright/test";
 
-async function withServer(preview:boolean, run:(base:string)=>Promise<void>) {
+async function withServer(preview:boolean, run:(base:string)=>Promise<void>, readOnly=false) {
   const args=preview?["api/preview.mjs"]:["--import","./tests/fixtures/http-portal.mjs","api/server.mjs"];
-  const child=spawn(process.execPath,args,{env:{...process.env,PORT:"0",RISOBRAZ_API_PORT:"0",RENDER:"",RISOBRAZ_PUBLIC_ORIGIN:"",RISOBRAZ_PUBLIC_PROXY:""},stdio:["ignore","pipe","pipe"]});
+  const child=spawn(process.execPath,args,{env:{...process.env,PORT:"0",RISOBRAZ_API_PORT:"0",RISOBRAZ_READ_ONLY:readOnly?"1":"0",RENDER:"",RISOBRAZ_PUBLIC_ORIGIN:"",RISOBRAZ_PUBLIC_PROXY:""},stdio:["ignore","pipe","pipe"]});
   const exit=once(child,"exit");
   try {
     let output="";
@@ -25,7 +25,7 @@ test("HTTP API связывает вход, сохранение оценки, �
   const login=await fetch(session,{method:"POST",headers,body:JSON.stringify({login:"fixture",password:"fixture"})});
   assert.equal(login.status,201);
   const cookie=login.headers.get("set-cookie")!.split(";")[0];
-  const auth={...headers,cookie};
+  const auth={...headers,cookie,"x-workspace-version":(await login.json()).version};
   const grade=await fetch(base+"/api/gradebook/grade?journal=1",{method:"PUT",headers:auth,body:JSON.stringify({kind:"grade",group:3,entry:1,subject:2,lesson:4,student:5,task:6,date:"2026-11-06",title:"Макет",value:"Five",expected:null})});
   const result = await grade.json();
   assert.equal(result.verified,true);
@@ -379,3 +379,128 @@ test("Ввод без переключателя работает при нав�
     assert.deepEqual(writes.slice(2), [[4,21,11,"Three",null],[5,21,11,"Two",null]]);
   } finally { await browser.close(); }
 }));
+
+async function signIn(base: string, login = "fixture", existingCookie = "") {
+  const headers = {origin: base, "content-type": "application/json"};
+  const response = await fetch(base + "/api/session", {
+    method: "POST", headers: {...headers, cookie: existingCookie},
+    body: JSON.stringify({login, password: "fixture"}),
+  });
+  assert.equal(response.status, 201);
+  const cookie = response.headers.get("set-cookie")!.split(";")[0];
+  const session = await response.json();
+  assert.ok(session.version && !cookie.includes(session.version));
+  return {...headers, cookie, "x-workspace-version": session.version};
+}
+
+test("Старая вкладка не может записать оценку или закрыть новый сеанс", () => withServer(false, async base => {
+  const a = await signIn(base);
+  const b = await signIn(base, "second", a.cookie);
+  const mixed = {...a, cookie:b.cookie};
+  const groups = base + "/api/gradebook/groups";
+  assert.equal((await fetch(groups, {headers:a})).status,401);
+  assert.equal((await fetch(groups, {headers:mixed})).status,401);
+  for (const route of ["grade","task","topic"]) {
+    const method = route === "task" ? "POST" : "PUT";
+    const url = base + "/api/gradebook/" + route;
+    assert.equal((await fetch(url, {method,headers:mixed})).status,401);
+    assert.equal((await fetch(url, {method,headers:{origin:base,cookie:b.cookie}})).status,401);
+    assert.equal((await fetch(url, {method,headers:{...b,origin:"https://another.test"}})).status,403);
+  }
+  assert.equal((await fetch(base+"/api/session",{method:"DELETE", headers:mixed})).status,401);
+  assert.equal((await fetch(groups, {headers:b})).status,200);
+}));
+
+test("Режим просмотра блокирует все операции записи, но оставляет чтение и выход", () => withServer(false, async base => {
+  const headers = await signIn(base);
+  for (const route of ["grade","task","topic"]) {
+    const method = route === "task" ? "POST" : "PUT";
+    assert.equal((await fetch(base+"/api/gradebook/"+route,{method,headers})).status,503);
+  }
+  assert.equal((await fetch(base+"/api/gradebook/groups",{headers})).status,200);
+  assert.equal((await fetch(base+"/api/session",{method:"DELETE",headers})).status,200);
+},true));
+
+test("Лимит записи общий для сеансов преподавателя, чтение и выход остаются доступны", () => withServer(false, async base => {
+  const a = await signIn(base);
+  const b = await signIn(base);
+  const c = await signIn(base,"second");
+  const write = (headers:typeof a) => fetch(base+"/api/gradebook/grade",{method:"PUT",headers,body:"{}"});
+  for(let i=0;i<60;i++) assert.equal((await write(a)).status,400);
+  const blocked = await write(b);
+  assert.equal(blocked.status,429);
+  assert.ok(Number(blocked.headers.get("retry-after"))>0);
+  assert.equal((await write(c)).status,400);
+  assert.equal((await fetch(base+"/api/gradebook/groups",{headers:b})).status,200);
+  assert.equal((await fetch(base+"/api/session",{method:"DELETE",headers:b})).status,200);
+}));
+
+async function journalTabs(base:string, run:(a:import("@playwright/test").Page,b:import("@playwright/test").Page)=>Promise<void>) {
+  const browser = await chromium.launch({channel:"chromium"});
+  try {
+    const context = await browser.newContext();
+    const a = await context.newPage();
+    await a.goto(base);
+    await a.fill("#login","fixture");
+    await a.fill("#password","fixture");
+    await a.click("#login-form button[type=submit]");
+    await expect(a.locator("#logout")).toBeVisible();
+    const b = await context.newPage();
+    await b.goto(base+"/#gradebook");
+    await b.locator(".group-item").first().click();
+    await b.locator(".subject-item").first().click();
+    await expect(b.getByRole("rowheader").first()).toContainText("Учебный студент");
+    await run(a,b);
+  } finally {await browser.close();}
+}
+
+test("Выход убирает журнал из другой вкладки и возвращает обе к форме входа", {timeout:20000}, () =>
+  withServer(false, base=>journalTabs(base,async(a,b)=>{
+    await a.bringToFront();
+    await a.click("#logout");
+    await expect(a.locator("#login")).toBeVisible();
+    await b.bringToFront();
+    await expect(b.locator("#login")).toBeVisible();
+    await expect(b.locator("body")).not.toContainText("Учебный студент");
+    await b.goBack();
+    await expect(b.locator("body")).not.toContainText("Учебный студент");
+  })));
+
+test("При потере сети сеанс закрыт на экране до подтверждённого выхода", {timeout:20000}, () =>
+  withServer(false, base=>journalTabs(base,async(a,b)=>{
+    await a.route("**/api/session",route=>route.abort(),{times:1});
+    await a.click("#logout");
+    await expect(a.getByText("Повторить выход")).toBeVisible();
+    await expect(b.locator("body")).not.toContainText("Учебный студент");
+    await b.reload();
+    await expect(b.getByText("Завершить выход")).toBeVisible();
+    await a.getByText("Повторить выход").click();
+    await expect(b.locator("#login")).toBeVisible();
+  })));
+
+test("401 очищает уже открытый журнал, включая имена и редактор", {timeout:20000}, () =>
+  withServer(false,base=>journalTabs(base,async(a,b)=>{
+    await a.context().clearCookies();
+    await b.click("#refresh-journal");
+    await expect(b.locator("#login")).toBeVisible();
+    await expect(b.locator("body")).not.toContainText("Учебный студент");
+  })));
+
+test("При восстановлении страницы проверяется версия сессии, старый журнал исчезает", {timeout:20000}, () =>
+  withServer(false,base=>journalTabs(base,async(a,b)=>{
+    await a.context().request.post(base+"/api/session",{headers:{origin:base},data:{login:"other",password:"fixture"}});
+    await b.bringToFront();
+    await b.evaluate(()=>window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true})));
+    await expect(b.locator("#home")).toBeVisible();
+    await expect(b.locator("body")).not.toContainText("Учебный студент");
+    await expect(b.locator("#logout")).toBeVisible();
+  })));
+
+test("Неожиданный формат журнала не выводит технические поля и не разрешает запись", {timeout:20000}, () =>
+  withServer(false,base=>journalTabs(base,async(_a,b)=>{
+    await b.route("**/api/gradebook/entries/*/subjects/*",route=>route.fulfill({json:{internal:"private-fixture-field"}}));
+    await b.click("#refresh-journal");
+    await expect(b.locator("#journal-content .error-box")).toBeVisible();
+    await expect(b.locator("body")).not.toContainText("private-fixture-field");
+    await expect(b.locator("#journal-content button, .journal-issue")).toHaveCount(0);
+  })));

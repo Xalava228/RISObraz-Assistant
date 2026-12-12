@@ -1,5 +1,6 @@
 node_modules/
 api/*.env
+api/read-only.flag
 .playwright-cli/
 output/
 /dist/
