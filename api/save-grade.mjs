@@ -1,6 +1,7 @@
 import { confirmedWrite } from "./confirmed-write.mjs";
 import { isDeepStrictEqual as equal } from "node:util";
 import { PortalError } from "./portal-client.mjs";
+import { cellView } from "./workspace-data.mjs";
 
 const pending = new Set();
 const conflict = () => new PortalError("Данные изменились. Откройте журнал заново.", 409);
@@ -36,7 +37,7 @@ export async function saveGrade(client, input, {includeJournal = false} = {}) {
       return column.markSets?.[student] ?? null;
     };
     const before = await read();
-    if (!equal(before, expected) || (before !== null && before.marks != null && !record(before.marks))) throw conflict();
+    if ((before !== null && before.marks != null && !record(before.marks)) || !equal(cellView(before), expected)) throw conflict();
     const confirmed = () => includeJournal ? {verified:true, journal} : {verified:true};
     const payload = { marks: structuredClone(before?.marks ?? {}), absenceType: before?.absenceType ?? null, absenceReason: before?.absenceReason ?? null };
     if (attendance) {

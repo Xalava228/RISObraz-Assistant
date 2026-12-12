@@ -9,6 +9,7 @@ import { diagnostics } from "./diagnostics.mjs";
 import { saveGrade } from "./save-grade.mjs";
 import { issueTopic } from "./issue-topic.mjs";
 import { addTask } from "./add-task.mjs";
+import { entriesView, groupsView, journalView, teachersView, timetableView } from "./workspace-data.mjs";
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.RISOBRAZ_API_PORT || 4179);
@@ -27,6 +28,10 @@ if (useFunnel && !publicUrl?.hostname.endsWith(".ts.net")) {
 const sessions = new Map();
 const budget = new RequestBudget();
 const loginAttempts = new Map();
+const blockedProfiles = new Set((process.env.PAROGRAF_BLOCKED_PROFILES || "").toLowerCase().split(/[,\s]+/).filter(Boolean));
+if ([...blockedProfiles].some(id => !/^[a-f0-9]{64}$/.test(id))) {
+  throw new Error("Проверьте форматы идентификаторов в PAROGRAF_BLOCKED_PROFILES.");
+}
 const LOGIN_WINDOW_MS = 60_000;
 
 setInterval(() => {
@@ -87,7 +92,7 @@ function sessionView(session) {
 // The version pins the displayed workspace to its login. It does not grant access.
 function checkVersion(request, session) {
   const version = request.headers["x-workspace-version"];
-  if ((version || request.method !== "GET") && version !== session.version) {
+  if (version !== session.version) {
     throw new PortalError("Учётная запись изменилась. Откройте журнал заново.", 401);
   }
 }
@@ -244,7 +249,18 @@ async function handleApi(request, response, url) {
     const body = await readJson(request);
     const previous = currentSession(request);
     const client = new PortalClient();
-    await client.login(body?.login, body?.password);
+    try {
+      await client.login(body?.login, body?.password);
+      if (blockedProfiles.has(client.profile.key)) {
+        throw new PortalError("Доступ к Парографу для этой учётной записи отключён.", 403);
+      }
+      await client.checkWorkspaceAccess();
+    } catch (error) {
+      void client.logout().catch(() => {});
+      throw error;
+    } finally {
+      if (body && typeof body === "object") delete body.password;
+    }
     if (previous) {
       sessions.delete(previous.id);
       previous.client.invalidate();
@@ -286,19 +302,20 @@ async function handleApi(request, response, url) {
     const write = pathname.endsWith("/topic") ? issueTopic : pathname.endsWith("/task") ? addTask : saveGrade;
     const input = await readJson(request);
     const result = await write(active.client, input, {includeJournal: url.searchParams.get("journal") === "1"});
+    if (result.journal) {
+      // A failure preparing the view must not turn a verified write into a failed write.
+      try { result.journal = journalView(result.journal); }
+      catch { delete result.journal; }
+    }
     sendJson(response, 200, result);
     return;
   }
-  if (pathname === "/api/gradebook/settings" && request.method === "GET") {
-    sendJson(response, 200, await active.client.getGradebookSettings());
-    return;
-  }
   if (pathname === "/api/gradebook/groups" && request.method === "GET") {
-    sendJson(response, 200, await active.client.getGradebookGroups());
+    sendJson(response, 200, groupsView(await active.client.getGradebookGroups()));
     return;
   }
   if (pathname === "/api/schedule/teachers" && request.method === "GET") {
-    sendJson(response, 200, await active.client.getScheduleTeachers());
+    sendJson(response, 200, teachersView(await active.client.getScheduleTeachers()));
     return;
   }
   if (pathname === "/api/schedule/timetable" && request.method === "GET") {
@@ -316,7 +333,7 @@ async function handleApi(request, response, url) {
     ) {
       throw new PortalError("Проверьте преподавателя и даты расписания.", 400);
     }
-    sendJson(response, 200, await active.client.getTeacherTimetable(teacherId, dayFrom, dayTo));
+    sendJson(response, 200, timetableView(await active.client.getTeacherTimetable(teacherId, dayFrom, dayTo)));
     return;
   }
 
@@ -324,7 +341,7 @@ async function handleApi(request, response, url) {
   if (match && request.method === "GET") {
     const groupId = numericId(match[1]);
     if (!groupId) throw new PortalError("Некорректный идентификатор группы.", 400);
-    sendJson(response, 200, await active.client.getGroupEntries(groupId));
+    sendJson(response, 200, entriesView(await active.client.getGroupEntries(groupId), await writesEnabled()));
     return;
   }
 
@@ -333,7 +350,7 @@ async function handleApi(request, response, url) {
     const entryId = numericId(match[1]);
     const subjectId = numericId(match[2]);
     if (!entryId || !subjectId) throw new PortalError("Некорректный идентификатор предмета.", 400);
-    sendJson(response, 200, await active.client.getSubjectJournal(entryId, subjectId));
+    sendJson(response, 200, journalView(await active.client.getSubjectJournal(entryId, subjectId)));
     return;
   }
 

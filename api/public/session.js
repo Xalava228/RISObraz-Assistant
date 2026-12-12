@@ -1,3 +1,5 @@
+import { clearOnExit } from "./local-data.js";
+
 // The HttpOnly cookie authenticates the browser. The version only detects a
 // changed login between displaying a journal and submitting a form.
 const path = "/api/session";
@@ -5,6 +7,7 @@ const pendingKey = "ris-logout-pending";
 const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("ris-session") : null;
 const requests = new AbortController();
 let version;
+let profileKey;
 let expiry;
 let checking;
 let ended = false;
@@ -35,8 +38,10 @@ function notice(text, action, callback) {
   document.body.classList.remove("checking-session");
 }
 
-function end() {
+function end({ clearLocal = true } = {}) {
+  if (ended) return;
   ended = true;
+  if (clearLocal) clearOnExit(profileKey);
   clearTimeout(expiry);
   requests.abort();
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
@@ -119,6 +124,7 @@ window.addEventListener("storage", event => {
 
 export function activate(session, signedIn = false) {
   version = session.version;
+  profileKey = session.profile?.key;
   if (!version) return true; // Standalone read-only preview.
   if (pendingLogout() === version) {
     lockOtherTab();
@@ -141,7 +147,8 @@ async function revalidate() {
     if (!document.hidden) document.body.classList.remove("checking-session");
   } catch {
     if (ended) return;
-    end();
+    // A transient network failure hides the journal without deleting plans.
+    end({ clearLocal: false });
     notice("Не удалось проверить сеанс. Проверьте соединение.", "Обновить", restart);
   } finally {
     checking = false;

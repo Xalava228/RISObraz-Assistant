@@ -1,0 +1,103 @@
+import { create, icon } from "./ui.js";
+
+const preference = id => "parograf-clear-on-exit/" + id;
+const prefix = id => "ris-ktp/" + id + "/";
+
+function storedKeys(id) {
+  if (!id) return [];
+  return Object.keys(localStorage).filter(key => key.startsWith(prefix(id)) || key === "ris-teacher/" + id);
+}
+
+function clear(id) {
+  for (const key of storedKeys(id)) localStorage.removeItem(key);
+}
+
+export function clearOnExit(id) {
+  // Never prevent session termination if the browser blocks storage.
+  try { if (id && localStorage.getItem(preference(id)) === "1") clear(id); } catch {}
+}
+
+export function setupSettings(profile, refreshPlans) {
+  const trigger = document.querySelector("#settings");
+  if (!profile?.key || document.documentElement.hasAttribute("data-preview")) return;
+  const id = profile.key;
+  trigger.hidden = false;
+  let refreshDialog;
+  window.addEventListener("storage", event => {
+    if (event.key === null || event.key.startsWith(prefix(id)) || event.key === preference(id)) {
+      refreshPlans();
+      refreshDialog?.();
+    }
+  });
+  trigger.onclick = () => {
+    const dialog = create("dialog", "grade-dialog settings-dialog");
+    dialog.setAttribute("aria-label", "Настройки");
+    const summary = create("p", "dialog-hint");
+    const label = create("label", "cleanup-option");
+    const checkbox = create("input");
+    checkbox.type = "checkbox";
+    label.append(checkbox, create("span", "", "Очищать при выходе"));
+    const details = create("details", "profile-code");
+    const showCode = create("summary", "", "Код профиля для поддержки");
+    showCode.append(icon("down", "disclosure"));
+    details.append(showCode, create("code", "", id));
+    const actions = create("div", "dialog-actions");
+    const remove = create("button", "secondary-button clear-local", "Очистить данные");
+    const close = create("button", "secondary-button", "Готово");
+    const status = create("p", "dialog-status");
+    status.setAttribute("role", "status");
+    actions.append(remove, close);
+    dialog.append(create("h2", "", "Настройки"), create("p", "dialog-subtitle", profile.name),
+      create("h3", "", "Данные в этом браузере"), summary,
+      create("p", "dialog-subtitle", "Очистка удалит ваши планы КТП и сохранённый выбор преподавателя. Оценки, посещаемость и выданные темы на портале сохранятся."),
+      label, create("p", "dialog-subtitle", "Для общего компьютера. После работы нажмите «Выйти». Закрытие вкладки не завершает сеанс."),
+      details, status, actions);
+    let confirming = false;
+    function unavailable() {
+      remove.disabled = checkbox.disabled = true;
+      status.textContent = "Нет доступа к хранилищу браузера. Проверьте его настройки.";
+    }
+    function render() {
+      confirming = false;
+      remove.textContent = "Очистить данные";
+      close.textContent = "Готово";
+      status.textContent = "";
+      try {
+        const keys = storedKeys(id);
+        checkbox.checked = localStorage.getItem(preference(id)) === "1";
+        const plans = keys.filter(key => key.startsWith(prefix(id))).length;
+        summary.textContent = "Запланировано тем КТП — " + plans +
+          (keys.length > plans ? " · Преподаватель сохранён" : "");
+        remove.disabled = !keys.length;
+      } catch { unavailable(); }
+    }
+    checkbox.onchange = () => {
+      try {
+        if (checkbox.checked) localStorage.setItem(preference(id), "1");
+        else localStorage.removeItem(preference(id));
+        render();
+      } catch { checkbox.checked = !checkbox.checked; unavailable(); }
+    };
+    remove.onclick = () => {
+      if (!confirming) {
+        confirming = true;
+        remove.textContent = "Да, удалить";
+        close.textContent = "Отмена";
+        status.textContent = "Удалить локальные данные этого профиля? Восстановить планы будет нельзя.";
+        close.focus();
+        return;
+      }
+      try { clear(id); } catch { unavailable(); return; }
+      refreshPlans();
+      render();
+      status.textContent = "Локальные данные профиля удалены.";
+      close.focus();
+    };
+    close.onclick = () => confirming ? render() : dialog.close();
+    dialog.onclose = () => { refreshDialog = null; dialog.remove(); };
+    refreshDialog = render;
+    render();
+    document.body.append(dialog);
+    dialog.showModal();
+  };
+}

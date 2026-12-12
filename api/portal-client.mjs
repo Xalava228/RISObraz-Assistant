@@ -41,6 +41,7 @@ function splitSetCookieHeader(value) {
 }
 
 export class PortalClient {
+  #role;
   #queue = new RequestQueue(4, 8);
   #reads = new Map();
   #pausedUntil = 0;
@@ -77,6 +78,15 @@ export class PortalClient {
         allowUnauthenticated: true,
       });
       const tenant = user?.tenants?.[user.tenantName];
+      // Only trust explicit signals from the active tenant, never a name match.
+      const accounts = tenant ? [tenant, user] : [user];
+      const roles = accounts.flatMap(account => [account?.role, account?.userType])
+        .map(role => typeof role === "string" ? role.trim().toLowerCase() : "");
+      const learner = accounts.some(a => a?.isStudent === true || a?.isParent === true) ||
+        roles.some(role => ["student", "parent", "pupil", "студент", "ученик", "родитель"].includes(role));
+      const teacher = accounts.some(a => a?.isTeacher === true) ||
+        roles.some(role => ["teacher", "преподаватель", "учитель"].includes(role));
+      this.#role = learner ? "learner" : teacher ? "teacher" : "unknown";
       const person = [tenant, tenant?.employee, tenant?.person, tenant?.user, user?.person, user].find(x => x?.lastName && x?.firstName);
       this.profile = {
         key: createHash("sha256").update(JSON.stringify([user?.tenantName || "", trimmedLogin.toLowerCase()])).digest("hex"),
@@ -103,6 +113,8 @@ export class PortalClient {
 
   invalidate() {
     this.#authenticated = false;
+    this.profile = null;
+    this.#role = undefined;
     this.#cookies.clear();
     this.#reads.clear();
   }
@@ -117,8 +129,14 @@ export class PortalClient {
     await request;
   }
 
-  getGradebookSettings() {
-    return this.#get("/services/journal/gradebook/settings");
+  async checkWorkspaceAccess() {
+    if (this.#role === "teacher") return;
+    if (this.#role !== "learner") {
+      const raw = await this.getGradebookGroups();
+      const groups = [raw, raw?.studentGroups, raw?.groups, raw?.items, raw?.data, raw?.results].find(Array.isArray);
+      if (groups?.some(group => /^[1-9]\d*$/.test(String(group?.id ?? group?.studentGroupId)))) return;
+    }
+    throw new PortalError("Для входа нужен доступ к журналам преподавателя. Проверьте учётную запись на портале.", 403);
   }
 
   getGradebookGroups() {
@@ -181,8 +199,7 @@ export class PortalClient {
     // Never share a journal read with a write's precondition or confirmation.
     const share = options.method === "GET" && (
       path.startsWith("/services/schedule/timetable/") ||
-      path === "/services/journal/gradebook/student-groups" ||
-      path === "/services/journal/gradebook/settings"
+      path === "/services/journal/gradebook/student-groups"
     );
     if (share && this.#reads.has(path)) return this.#reads.get(path);
     const request = this.#queue.run(() => transport.run(async () => {

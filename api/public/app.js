@@ -3,6 +3,7 @@ import { absenceClass, absenceLabel, attendanceOptions, isAttendanceKey, pickAtt
 import { create, displayName, icon, normalizeName, unwrapArray } from "./ui.js";
 import { formatWeekCaption, isoWeek, toIsoDate, weekRange } from "./calendar.js";
 import { activate, api, logout } from "./session.js";
+import { setupSettings } from "./local-data.js";
 import {availableSlots, suggestSlot, day, lessonKey, remainingWorks, topicCode} from "./ktp-slots.js";
 const loginView = document.querySelector("#login-view");
 const workspace = document.querySelector("#workspace");
@@ -1252,6 +1253,11 @@ function renderKtp(model, ids, refresh, context) {
   const topics = Array.isArray(program?.topics) ? program.topics : [];
   if (!topics.length) return null;
   const section = create("details", "ktp-read-panel");
+  const planViews = [];
+  section.addEventListener("plans-changed", () => {
+    for (const showPlan of planViews) showPlan();
+    updateCounts();
+  });
   const allActivities = topics.flatMap((topic) => Array.isArray(topic.lessons) ? topic.lessons : []);
   const totalHours = allActivities.reduce((sum, activity) => sum + numberOr(activity?.duration), 0);
   const summary = create("summary", "ktp-heading");
@@ -1361,6 +1367,7 @@ function renderKtp(model, ids, refresh, context) {
               assign.disabled = Boolean(draft && !plannedSlot);
             }
             showPlan();
+            planViews.push(showPlan);
             plan.onclick = () => planDialog(key, activityName, eligible, () => {
               showPlan();
               updateCounts();
@@ -1719,6 +1726,9 @@ function showWorkspace() {
   workspace.hidden = false;
   workspaceNav.hidden = false;
   document.querySelector("#logout").hidden = document.documentElement.hasAttribute("data-preview");
+  setupSettings(profile, () => {
+    document.querySelector(".ktp-read-panel")?.dispatchEvent(new Event("plans-changed"));
+  });
   document.querySelector(".topbar").hidden = false;
   setConnection(true);
   if (location.hash) showSection(location.hash);
@@ -1729,6 +1739,7 @@ loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const submit = loginForm.querySelector("button[type=submit]");
   const fields = new FormData(loginForm);
+  loginForm.querySelector("#password").value = "";
   submit.disabled = true;
   submit.textContent = "Подключаемся…";
   loginMessage.textContent = "";

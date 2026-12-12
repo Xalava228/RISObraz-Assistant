@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
+import {createHash} from "node:crypto";
 import {once} from "node:events";
 import {chromium,expect} from "@playwright/test";
 
 async function withServer(preview:boolean, run:(base:string)=>Promise<void>, readOnly=false) {
   const args=preview?["api/preview.mjs"]:["--import","./tests/fixtures/http-portal.mjs","api/server.mjs"];
-  const child=spawn(process.execPath,args,{env:{...process.env,PORT:"0",RISOBRAZ_API_PORT:"0",RISOBRAZ_READ_ONLY:readOnly?"1":"0",RENDER:"",RISOBRAZ_PUBLIC_ORIGIN:"",RISOBRAZ_PUBLIC_PROXY:""},stdio:["ignore","pipe","pipe"]});
+  const blocked = createHash("sha256").update(JSON.stringify(["", "blocked"])).digest("hex");
+  const child=spawn(process.execPath,args,{env:{...process.env,PAROGRAF_BLOCKED_PROFILES:blocked,PORT:"0",RISOBRAZ_API_PORT:"0",RISOBRAZ_READ_ONLY:readOnly?"1":"0",RENDER:"",RISOBRAZ_PUBLIC_ORIGIN:"",RISOBRAZ_PUBLIC_PROXY:""},stdio:["ignore","pipe","pipe"]});
   const exit=once(child,"exit");
   try {
     let output="";
@@ -29,10 +31,14 @@ test("Локальная диагностика не обращается к п�
     const before = await (await fetch(url,{headers})).json();
     assert.equal(before.writesEnabled,false);
     assert.deepEqual(before.lastFiveMinutes,{responses:0,failures:0,invalid:0,throttled:0,unconfirmed:0});
-    const auth = await signIn(base);
+    const auth = await signIn(base,"teacher");
     await fetch(base+"/api/gradebook/groups",{headers:auth});
     const after = await (await fetch(url,{headers})).json();
     assert.equal(after.lastFiveMinutes.responses,2);
+    // Login without an explicit role also checks access to the group catalogue.
+    await signIn(base,"fixture");
+    const checked = await (await fetch(url,{headers})).json();
+    assert.equal(checked.lastFiveMinutes.responses,4);
     assert.deepEqual(Object.keys(after).sort(),["lastFiveMinutes","uptimeSeconds","writesEnabled"]);
     const health = await (await fetch(base+"/api/health")).json();
     assert.equal(health.ok,true);
@@ -77,10 +83,85 @@ test("HTTP API связывает вход, сохранение оценки, �
   assert.equal(result.journal.lessons[0].markSets[5].marks[6].value,"Five");
   const journal=await (await fetch(base+"/api/gradebook/entries/1/subjects/2",{headers:auth})).json();
   assert.equal(journal.lessons[0].markSets[5].marks[6].value,"Five");
-  assert.equal(journal.lessons[0].markSets[5].writeCount,1);
+  const expected = journal.lessons[0].markSets[5];
+  assert.equal(expected.writeCount,undefined);
+  assert.match(expected.revision,/^[A-Za-z0-9_-]{43}$/);
+  assert.doesNotMatch(JSON.stringify([result,journal]),/hidden-data/);
+  const correct = (cell:unknown) => fetch(base+"/api/gradebook/grade?journal=1",{method:"PUT",headers:auth,
+    body:JSON.stringify({kind:"grade",group:3,entry:1,subject:2,lesson:4,student:5,task:6,date:"2026-11-06",title:"Макет",value:"Four",expected:cell})});
+  assert.equal((await correct({...expected,revision:"stale"})).status,409);
+  const updated = await (await correct(expected)).json();
+  assert.equal(updated.journal.lessons[0].markSets[5].marks[6].value,"Four");
   assert.equal((await fetch(session,{method:"DELETE",headers:auth})).status,200);
   assert.equal((await fetch(base+"/api/gradebook/groups",{headers:auth})).status,401);
 }));
+test("Доступ без приглашений проверяет профиль и права на журналы до создания сеанса", () => withServer(false, async base => {
+  for (const login of ["student","parent","empty","blocked"]) {
+    const denied = await fetch(base+"/api/session", {method:"POST",
+      headers:{origin:base,"content-type":"application/json"},body:JSON.stringify({login,password:"fixture",role:"Teacher"})});
+    assert.equal(denied.status,403,login);
+    assert.equal(denied.headers.get("set-cookie"),null);
+    assert.doesNotMatch(await denied.text(),/hidden-token|hidden-data/);
+  }
+  for (const name of ["teacher","fixture"]) {
+    const headers = await signIn(base,name);
+    const url = base+"/api/gradebook/groups";
+    assert.equal((await fetch(url,{headers:{cookie:headers.cookie}})).status,401);
+    assert.deepEqual(await (await fetch(url,{headers})).json(),[{id:3,name:"Учебная группа"}]);
+    assert.equal((await fetch(base+"/api/gradebook/settings",{headers})).status,404);
+  }
+}));
+
+test("Настройки удаляют только свои планы с подтверждением и при выходе", {timeout:30000}, () =>
+  withServer(false, async base => {
+    const browser = await chromium.launch({channel:"chromium"});
+    try {
+      const page = await browser.newPage({viewport:{width:320,height:680}});
+      await page.goto(base);
+      await expect(page.locator("#settings")).toBeHidden();
+      await page.fill("#login","fixture");
+      await page.fill("#password","fixture");
+      await page.click("#login-form button[type=submit]");
+      await page.locator("#settings").waitFor();
+      const setPlan = () => page.evaluate(async () => {
+        const {profile} = await (await fetch("/api/session")).json();
+        const key = "ris-ktp/" + profile.key + "/3/1/2/6";
+        localStorage.setItem(key, "mine");
+        localStorage.setItem("ris-teacher/" + profile.key, "3");
+        localStorage.setItem("ris-ktp/another/3/1/2/6", "theirs");
+        localStorage.setItem("risobraz-theme", "light");
+        return key;
+      });
+      const key = await setPlan();
+      await page.click("#settings");
+      const dialog = page.locator(".settings-dialog");
+      await expect(dialog).toContainText("Запланировано тем КТП — 1");
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await dialog.getByText("Очистить данные").click();
+      await dialog.getByText("Отмена").click();
+      assert.equal(await page.evaluate(k => localStorage.getItem(k),key),"mine");
+      await dialog.getByText("Очистить данные").click();
+      await dialog.getByText("Да, удалить").click();
+      await expect(dialog).toContainText("Запланировано тем КТП — 0");
+      assert.equal(await page.evaluate(k => localStorage.getItem(k),key),null);
+      await dialog.getByRole("checkbox").check();
+      await dialog.getByText("Готово").click();
+      await setPlan();
+      await page.route("**/api/session", route => route.abort(), {times:1});
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted:true})));
+      await expect(page.getByText("Не удалось проверить сеанс.", {exact:false})).toBeVisible();
+      assert.equal(await page.evaluate(k => localStorage.getItem(k),key),"mine");
+      await page.getByRole("button", {name:"Обновить", exact:true}).click();
+      await page.click("#logout");
+      await expect(page.locator("#login")).toBeVisible();
+      const stored = await page.evaluate(() => ({...localStorage}));
+      assert.equal(stored[key],undefined);
+      assert.equal(stored["ris-ktp/another/3/1/2/6"],"theirs");
+      assert.equal(stored["risobraz-theme"],"light");
+      assert.ok(!Object.keys(stored).some(k=>k.startsWith("ris-teacher/")));
+    } finally { await browser.close(); }
+  }));
+
 test("Предпросмотр загружает ресурсы обеих тем и открывает журнал на телефоне", {timeout:20000},()=>withServer(true,async base=>{
   const b=await chromium.launch({channel:"chromium"});
   try {
@@ -603,6 +684,9 @@ test("Старая вкладка не может записать оценку 
 
 test("Режим просмотра блокирует все операции записи, но оставляет чтение и выход", () => withServer(false, async base => {
   const headers = await signIn(base);
+  const entries = await (await fetch(base+"/api/gradebook/groups/3/entries",{headers})).json();
+  assert.equal(entries[0].scheduleSubjects[0].editable,false);
+  assert.equal(entries[0].scheduleSubjects[0].isAttendanceEditable,false);
   for (const route of ["grade","task","topic"]) {
     const method = route === "task" ? "POST" : "PUT";
     assert.equal((await fetch(base+"/api/gradebook/"+route,{method,headers})).status,503);

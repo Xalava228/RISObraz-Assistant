@@ -26,7 +26,7 @@ const server=createServer(async(req,res)=>{
   const from=u.searchParams.get("from")||today;
   const to=u.searchParams.get("to")||from;
   const timetableDates=from===to?[from]:[from,today].filter((date,index,dates)=>date<=to&&date>=from&&dates.indexOf(date)===index);
-  const data={"/api/health":{ok:true},"/api/session":{authenticated:true,profile:{name:"Демо Преподаватель"}},"/api/gradebook/settings":{},"/api/gradebook/groups":[group],
+  const data={"/api/health":{ok:true},"/api/session":{authenticated:true,profile:{name:"Демо Преподаватель"}},"/api/gradebook/groups":[group],
     "/api/schedule/teachers":[teacher],"/api/schedule/timetable":{days:timetableDates.map(date=>({date,lessons:[{startTime:"09:20",endTime:"10:30",lessons:[{scheduleSubject:subject,studentGroup:group}]}]}))},
     "/api/gradebook/groups/1/entries":[{id:4,startDate:"2000-01-01",endDate:"2099-12-31",scheduleSubjects:[subject]}],
     "/api/gradebook/entries/4/subjects/2":{students:Array.from({length:8},(_,i)=>({id:i+1,name:"Учебный студент "+(i+1),averageScore:4.5})),lessons:[
