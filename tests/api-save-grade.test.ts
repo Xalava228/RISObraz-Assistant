@@ -131,3 +131,11 @@ test("Два нажатия на одну ячейку не отправляют
   assert.deepEqual(await first,{verified:true});
   assert.equal(f.writes(),1);
 });
+test("КТП исключает завершённые работы и сохраняет остаток часов и номер темы",async()=>{
+  const {remainingWorks}=await import("../api/public/ktp-slots.js");
+  const items=remainingWorks([{sectionIndex:1,index:3,name:"Тема 8.2.3 Графика",lessons:[
+    {id:1,name:"Завершено",duration:2},{id:2,name:"Макет",duration:4},{id:3,name:"Эскиз",duration:2}
+  ]}],new Map([["1",2],["2",1]]));
+  assert.deepEqual(items.map(item=>[item.name,item.remaining,item.code]),[["Макет",3,"1.3"],["Эскиз",2,"1.3"]]);
+  assert.equal(items[0].heading,"Тема 8.2.3 Графика");
+});

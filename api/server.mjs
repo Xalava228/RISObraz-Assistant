@@ -238,7 +238,10 @@ async function handleApi(request, response, url) {
   if ((["/api/gradebook/grade","/api/gradebook/topic"].includes(pathname) && request.method === "PUT") ||
       (pathname === "/api/gradebook/task" && request.method === "POST")) {
     requireSameOrigin(request);
-    sendJson(response, 200, await (pathname.endsWith("/topic") ? issueTopic : pathname.endsWith("/task") ? addTask : saveGrade)(active.client, await readJson(request)));
+    const write = pathname.endsWith("/topic") ? issueTopic : pathname.endsWith("/task") ? addTask : saveGrade;
+    const input = await readJson(request);
+    const result = await write(active.client, input, {includeJournal: url.searchParams.get("journal") === "1"});
+    sendJson(response, 200, result);
     return;
   }
   if (pathname === "/api/gradebook/settings" && request.method === "GET") {

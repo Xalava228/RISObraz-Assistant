@@ -8,7 +8,7 @@ function one(list,id) {
   if (found.length !== 1) throw new PortalError("Работа или занятие изменились. Обновите журнал.",409);
   return found[0];
 }
-export async function issueTopic(client, b) {
+export async function issueTopic(client, b, {includeJournal = false} = {}) {
   if (!b || ![b.group,b.entry,b.subject,b.activity,b.hours].every(x => Number.isSafeInteger(x) && x>0)) throw new PortalError("Проверьте занятие и часы.",400);
   const key = [b.entry,b.subject].join("/");
   if (locks.has(key)) throw new PortalError("Дождитесь сохранения темы.",409);
@@ -38,12 +38,13 @@ export async function issueTopic(client, b) {
       () => l.id ? client.updateLesson(b.entry,b.subject,{...payload,id:l.id}) :
         client.createLesson(b.entry,b.subject,payload),
       async receipt => {
-      const list = (await read()).lessons;
+      const updated = await read();
+      const list = updated.lessons;
       const candidates = list.filter(x=>x.id && day(x)===day(l) && (l.id ? x.id===l.id :
         (!receipt?.id || x.id===receipt.id) && (!l.scheduleLessonId || x.scheduleLessonId===l.scheduleLessonId) &&
         !journal.lessons.some(old=>old.id===x.id)));
       if (candidates.length===1 && equal(candidates[0].plannedLessons,payload.plannedLessons))
-        return {verified:true,lessonId:candidates[0].id};
+        return {verified:true, lessonId:candidates[0].id, ...(includeJournal ? {journal:updated} : {})};
       }, "Выдача не подтверждена. Проверьте журнал перед повтором."
     );
   } finally {locks.delete(key);}

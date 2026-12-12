@@ -1,7 +1,7 @@
 import { confirmedWrite } from "./confirmed-write.mjs";
 import { PortalError } from "./portal-client.mjs";
 const pending = new Set();
-export async function addTask(client,b) {
+export async function addTask(client, b, {includeJournal = false} = {}) {
   if (!b || ![b.group,b.entry,b.subject,b.lesson].every(x=>Number.isSafeInteger(x)&&x>0) ||
       typeof b.topic !== "string" || !b.topic.trim() || b.topic.length>200)
     throw new PortalError("Укажите название работы.",400);
@@ -13,8 +13,10 @@ export async function addTask(client,b) {
     const term=terms.filter(t=>t.id===b.entry);
     if(term.length!==1 || term[0].scheduleSubjects.filter(s=>s.id===b.subject && s.editable===true).length!==1)
       throw new PortalError("Добавление заданий недоступно.",403);
+    let journal;
     const read=async()=> {
-      const {lessons}=await client.getSubjectJournal(b.entry,b.subject);
+      journal = await client.getSubjectJournal(b.entry, b.subject);
+      const {lessons} = journal;
       const selected=lessons.filter(l=>l.id===b.lesson && l.date===b.date);
       if(selected.length!==1 || !Array.isArray(selected[0].tasks)) throw new PortalError("Занятие изменилось.",409);
       return selected[0].tasks;
@@ -26,7 +28,7 @@ export async function addTask(client,b) {
       async receipt => {
         const matches = (await read()).filter(t => t.id && (!receipt?.id || t.id === receipt.id) &&
           (t.topic || t.name || t.title) === topic);
-        return matches.length === 1 && {verified:true};
+        return matches.length === 1 && (includeJournal ? {verified:true, journal} : {verified:true});
       }, "Проверьте список заданий перед повтором. Создание не подтверждено."
     );
   } finally {pending.delete(key);}

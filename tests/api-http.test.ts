@@ -26,8 +26,10 @@ test("HTTP API связывает вход, сохранение оценки, �
   assert.equal(login.status,201);
   const cookie=login.headers.get("set-cookie")!.split(";")[0];
   const auth={...headers,cookie};
-  const grade=await fetch(base+"/api/gradebook/grade",{method:"PUT",headers:auth,body:JSON.stringify({kind:"grade",group:3,entry:1,subject:2,lesson:4,student:5,task:6,date:"2026-11-06",title:"Макет",value:"Five",expected:null})});
-  assert.deepEqual(await grade.json(),{verified:true});
+  const grade=await fetch(base+"/api/gradebook/grade?journal=1",{method:"PUT",headers:auth,body:JSON.stringify({kind:"grade",group:3,entry:1,subject:2,lesson:4,student:5,task:6,date:"2026-11-06",title:"Макет",value:"Five",expected:null})});
+  const result = await grade.json();
+  assert.equal(result.verified,true);
+  assert.equal(result.journal.lessons[0].markSets[5].marks[6].value,"Five");
   const journal=await (await fetch(base+"/api/gradebook/entries/1/subjects/2",{headers:auth})).json();
   assert.equal(journal.lessons[0].markSets[5].marks[6].value,"Five");
   assert.equal(journal.lessons[0].markSets[5].writeCount,1);
@@ -47,7 +49,43 @@ test("Предпросмотр загружает ресурсы обеих те
     await p.getByRole("button",{name:/Открыть журнал/}).first().click();
     await expect(p.getByRole("rowheader").first()).toContainText("Учебный студент");
     await expect(p.locator("#logout")).toBeHidden();
+    await p.goBack();
+    await expect(p.locator("#home")).toBeVisible();
+    await expect(p.locator("#schedule")).toBeHidden();
+    await p.locator("#home a[href='#gradebook']").click();
+    await expect(p.locator("#gradebook")).toBeVisible();
+    await p.locator(".group-item").first().click();
+    await p.locator(".subject-item").first().click();
+    await expect(p.locator("#journal-panel")).toBeVisible();
+    await expect(p.locator("#gradebook")).toBeHidden();
     assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),320);
     assert.deepEqual(errors,[]);
   } finally {await b.close()}
+}));
+test("Свободная суббота показывает все пары понедельника и использует один запрос",()=>withServer(true, async base=>{
+  const browser = await chromium.launch({channel:"chromium"});
+  try {
+    const page = await browser.newPage({viewport:{width:360,height:800}});
+    await page.clock.setFixedTime(new Date(2026,11,12,12));
+    let calls = 0;
+    await page.route("**/api/schedule/timetable?*",route=>{
+      calls++;
+      const pair = (startTime:string) => ({startTime, lessons:[{studentGroup:{id:1,name:"351"},scheduleSubject:{id:2,name:"Дизайн"}}]});
+      return route.fulfill({json:{days:[
+        {date:"2026-12-15",lessons:[pair("11:00")]},
+        {date:"2026-12-12",lessons:[{lessons:[]}]},
+        {date:"2026-12-14",lessons:[pair("09:20"),pair("08:00")]}
+      ]}});
+    });
+    await page.goto(base);
+    await expect(page.locator("#today-date")).toContainText("суббота");
+    await expect(page.locator(".today-empty")).toContainText("Сегодня нет пар");
+    await expect(page.locator(".next-day")).toContainText("14 декабря");
+    await expect(page.locator("#today-content .lesson-time")).toHaveText(["08:00","09:20"]);
+    await page.locator("#today-content .lesson-card").first().click();
+    await expect(page.locator("#journal-panel .student-fullname").first()).toBeVisible();
+    await page.locator('a[href="#schedule"]').click();
+    await expect(page.locator("#schedule .lesson-card")).toHaveCount(3);
+    assert.equal(calls,1);
+  } finally {await browser.close()}
 }));

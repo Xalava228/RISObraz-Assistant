@@ -10,7 +10,7 @@ function only(list, id) {
   return found[0];
 }
 const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
-export async function saveGrade(client, input) {
+export async function saveGrade(client, input, {includeJournal = false} = {}) {
   const {group, entry, subject, lesson, student, task, value, expected, date, title} = input ?? {};
   const attendance = input?.kind === "attendance";
   if (![group, entry, subject, lesson, student, ...(attendance ? [] : [task])].every(x => Number.isSafeInteger(x) && x > 0) ||
@@ -24,8 +24,9 @@ export async function saveGrade(client, input) {
     const term = only(await client.getGroupEntries(group), entry);
     if (only(term.scheduleSubjects, subject)[attendance ? "isAttendanceEditable" : "editable"] !== true)
       throw new PortalError("Редактирование этого предмета недоступно.", 403);
+    let journal;
     const read = async () => {
-      const journal = await client.getSubjectJournal(entry, subject);
+      journal = await client.getSubjectJournal(entry, subject);
       const person = only(journal.students, student);
       const column = only(journal.lessons, lesson);
       const assignment = attendance ? null : only(column.tasks, task);
@@ -55,7 +56,7 @@ export async function saveGrade(client, input) {
         const ok = attendance
           ? (after?.absenceType ?? null) === value && (after?.absenceReason || null) === payload.absenceReason
           : after?.marks?.[task]?.value === value;
-        return ok && {verified:true};
+        return ok && (includeJournal ? {verified:true, journal} : {verified:true});
       },
       "Сохранение не подтверждено. Перечитайте журнал перед повтором."
     );

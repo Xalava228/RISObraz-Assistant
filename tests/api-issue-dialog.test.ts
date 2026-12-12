@@ -22,12 +22,13 @@ function freeJournal() {
 }
 
 function currentMonday() {
-  const today = new Date();
+  const today = new Date(2026, 11, 9);
   const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - ((today.getDay() + 6) % 7));
   return [monday.getFullYear(), String(monday.getMonth() + 1).padStart(2, "0"), String(monday.getDate()).padStart(2, "0")].join("-");
 }
 
 async function mountSite(page: Page, journal: unknown, onTopic: (body: any) => any, timetableGroup: unknown = group) {
+  await page.clock.setFixedTime(new Date(2026, 11, 9, 12));
   const fixture: Record<string, unknown> = {
     health: {ok: true},
     session: {authenticated: true, profile: {key: "test", name: "Примеров Иван"}},
@@ -53,7 +54,7 @@ async function mountSite(page: Page, journal: unknown, onTopic: (body: any) => a
     if (!["/", "/app.js", "/ktp-slots.js", "/styles.css"].includes(pathname)) return route.abort();
     await route.fulfill({path: resolve("api/public", pathname === "/" ? "index.html" : pathname.slice(1))});
   });
-  await page.goto("http://workspace.test/");
+  await page.goto("http://workspace.test/#schedule");
   await expect(page.getByLabel("Преподаватель", {exact: true})).toHaveValue("3");
   await page.getByRole("button", {name: /Открыть журнал/}).first().click();
   await expect(page.getByRole("rowheader")).toContainText("Тестова Анна");
@@ -66,16 +67,16 @@ test("Выдать занятие подбирает свободную дату
     let sent: any = null;
     await mountSite(page, freeJournal(), body => { sent = body; }, {name: "351"});
 
-    await page.getByRole("button", {name: "Выдать занятие", exact: true}).click();
+    await page.getByRole("button", {name: "Выдать тему КТП", exact: true}).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await expect(page.getByLabel("Дата занятия")).toHaveValue("lesson/2");
     await expect(page.getByLabel("Дата занятия").locator("option:checked")).toContainText("04.12.2026 · свободно 2 ч");
-    await expect(page.getByLabel("Работа по КТП")).toHaveValue("10");
-    await expect(page.getByLabel("Работа по КТП").locator("option")).toHaveCount(1);
+    await expect(page.getByLabel("Работа по КТП")).toContainText("Свободная работа");
+    await expect(page.getByLabel("Работа по КТП")).not.toContainText("Занятая работа");
     await expect(page.getByLabel("Часы")).toHaveValue("2");
     await expect(page.getByLabel("Срок задания")).toHaveValue("2026-12-11");
-    await expect(page.locator(".dialog-status")).toHaveText("Свободно на паре: 2 ч. У работы осталось 2 ч.");
+    await expect(page.locator(".dialog-status")).toHaveText("В РИСОбраз будет выдана тема на 04.12.2026 · 2 ч.");
     await expect(page.getByRole("button", {name: "Подтвердить выдачу"})).toBeEnabled();
 
     await page.getByLabel("Часы").fill("3");
@@ -106,7 +107,7 @@ test("Выдать занятие без свободных пар объясн�
       ]}]},
     }, () => assert.fail("Сохранение не должно вызываться"));
 
-    await page.getByRole("button", {name: "Выдать занятие", exact: true}).click();
+    await page.getByRole("button", {name: "Выдать тему КТП", exact: true}).click();
     await expect(page.getByLabel("Дата занятия")).toBeDisabled();
     await expect(page.getByLabel("Работа по КТП")).toBeDisabled();
     await expect(page.locator(".dialog-status")).toHaveText(
@@ -125,7 +126,7 @@ test("Отказ портала остаётся на экране и не по�
       json: {error: "Пара уже заполнена, неоднозначна или изменилась. Обновите журнал."},
     }));
 
-    await page.getByRole("button", {name: "Выдать занятие", exact: true}).click();
+    await page.getByRole("button", {name: "Выдать тему КТП", exact: true}).click();
     await page.getByRole("button", {name: "Подтвердить выдачу"}).click();
     await expect(page.locator(".dialog-status")).toHaveText(
       "Пара уже заполнена, неоднозначна или изменилась. Обновите журнал."
@@ -134,4 +135,68 @@ test("Отказ портала остаётся на экране и не по�
     await expect(page.getByRole("button", {name: "Подтвердить выдачу"})).toBeDisabled();
     await expect(page.getByRole("button", {name: "Перечитать журнал"})).toBeEnabled();
   } finally { await browser.close(); }
+});
+test("План КТП хранится до подтверждения выдачи и выбирает сохранённую пару", async()=>{
+  const browser = await chromium.launch({channel:"chromium"});
+  try {
+    const page = await browser.newPage({viewport:{width:360,height:800}});
+    const journal = freeJournal();
+    journal.lessons.push({...journal.lessons[1],id:3,date:"2026-12-11"});
+    let writes = 0;
+    await mountSite(page,journal,()=>{writes++});
+    await page.locator(".ktp-heading").click();
+    await page.getByRole("button",{name:"Запланировать"}).click();
+    await page.getByLabel("Планируемая пара").selectOption("lesson/3");
+    await page.getByText("Сохранить план").click();
+    await page.getByLabel("Статус работы").selectOption("planned");
+    await expect(page.locator(".ktp-plan")).toContainText("11.12.2026");
+    await expect(page.locator(".issued-row")).toBeHidden();
+    await page.locator("#refresh-journal").click();
+    await expect(page.locator(".ktp-plan")).toContainText("11.12.2026");
+    await page.locator(".ktp-assign").click();
+    await expect(page.getByLabel("Дата занятия")).toHaveValue("lesson/3");
+    await expect(page.getByLabel("Работа по КТП")).toContainText("Свободная работа");
+    assert.equal(writes,0);
+    await page.getByText("Подтвердить выдачу").click();
+    await expect(page.locator("dialog")).toHaveCount(0);
+    assert.equal(writes,1);
+  } finally {await browser.close()}
+});
+test("Выбор темы на телефоне, ноутбуке и десктопе сохраняется при поиске и возврате", async () => {
+  const browser = await chromium.launch({channel:"chromium"});
+  try {
+    const page = await browser.newPage();
+    const journal = freeJournal();
+    const name = "Создание электронного макета и редактирование векторных изображений в графическом редакторе";
+    journal.workingProgram.topics[0].lessons.push({id:11,name,duration:4});
+    for (let id=12; id<40; id++) {
+      journal.workingProgram.topics[0].lessons.push({id,name:"Упражнение " + id,duration:2});
+    }
+    let writes = 0;
+    await mountSite(page,journal,()=>{writes++});
+    for (const [width,height] of [[320,568],[390,844],[768,1024],[1366,768],[1920,1080]]) {
+      await page.setViewportSize({width,height});
+      await page.getByRole("button",{name:"Выдать тему КТП",exact:true}).click();
+      const dialog = page.getByRole("dialog");
+      const save = dialog.getByRole("button",{name:"Подтвердить выдачу"});
+      const choice = dialog.getByLabel("Работа по КТП");
+      await expect(save).toBeDisabled();
+      await choice.click();
+      const search = dialog.getByLabel("Найти работу");
+      await search.fill("векторных");
+      await expect(dialog.locator(".work-results button")).toHaveCount(1);
+      await dialog.getByText(name,{exact:true}).click();
+      await expect(choice).toContainText(name);
+      await expect(save).toBeEnabled();
+      await choice.click();
+      await search.fill("несуществующая");
+      await expect(dialog.getByText(/Работы не найдены/)).toBeVisible();
+      await dialog.getByText("Назад к занятию").click();
+      await expect(choice).toContainText(name);
+      await expect(save).toBeInViewport({ratio:1});
+      assert.ok(await dialog.evaluate(el=>[el,...el.querySelectorAll(".issue-body,.issue-fields,.issue-footer,.work-choice")].every(x=>x.scrollWidth<=x.clientWidth+1)));
+      await dialog.getByText("Отмена").click();
+    }
+    assert.equal(writes,0);
+  } finally {await browser.close()}
 });

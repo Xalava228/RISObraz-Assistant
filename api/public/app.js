@@ -1,4 +1,4 @@
-import {availableSlots, suggestSlot, day, lessonKey} from "./ktp-slots.js";
+import {availableSlots, suggestSlot, day, lessonKey, remainingWorks, topicCode} from "./ktp-slots.js";
 const loginView = document.querySelector("#login-view");
 const workspace = document.querySelector("#workspace");
 const loginForm = document.querySelector("#login-form");
@@ -12,7 +12,6 @@ const teacherSelect = document.querySelector("#teacher-select");
 const connectionLabel = document.querySelector("#connection-label");
 const toast = document.querySelector("#toast");
 const workspaceNav = document.querySelector("#workspace-nav");
-const catalog = document.querySelector("#gradebook");
 
 let currentGroup;
 let profile;
@@ -48,7 +47,24 @@ function setConnection(connected) {
   document.querySelector(".connection").classList.toggle("connected", connected);
 }
 
+const refreshJournal = document.querySelector("#refresh-journal");
+let groupsRequested = false;
+let scheduleRequested = false;
+
 function goToSection(id, heading) {
+  for (const panel of workspace.children) panel.hidden = panel.id !== id;
+  if ((location.hash || "#home") !== "#" + id) {
+    if (location.hash === "#journal-panel" && refreshJournal.hidden && id === "gradebook") {
+      history.replaceState(null, "", "#gradebook");
+    } else {
+      history.pushState(null, "", "#" + id);
+    }
+  }
+  if (id === "gradebook" && !groupsRequested) {
+    groupsRequested = true;
+    void loadGroups().catch(() => { groupsRequested = false; });
+  }
+  if (id === "schedule" && (!scheduleRequested || !timetable || timetable.expires <= Date.now()) && !teacherSelect.disabled) void loadSchedule();
   for (const link of workspaceNav.querySelectorAll("a")) {
     if (link.hash === `#${id}`) link.setAttribute("aria-current", "location");
     else link.removeAttribute("aria-current");
@@ -138,7 +154,7 @@ async function openGroup(group) {
   const version = ++journalVersion;
   document.querySelector("#selected-group-label").textContent = displayName(group);
   subjectList.replaceChildren(create("div", "empty", "Загружаем предметы…"));
-  journalPanel.hidden = true;
+  refreshJournal.hidden = true;
   document.querySelectorAll(".group-item").forEach((item) => item.classList.remove("selected"));
   const matching = [...document.querySelectorAll(".group-item")].find((item) => item.querySelector(".item-meta")?.textContent.endsWith(`ID ${groupId}`) || item.querySelector(".item-title")?.textContent === displayName(group));
   matching?.classList.add("selected");
@@ -177,13 +193,14 @@ async function openGroup(group) {
   }
 }
 
-async function openSubject(entryId, subject, group = currentGroup, restore = false, pairDate = "", savedId = null) {
+async function openSubject(entryId, subject, group = currentGroup, restore = false, pairDate = "", savedId = null, verifiedJournal = null) {
   const subjectId = subject.id ?? subject.scheduleSubjectId;
   if (!entryId || !subjectId) return;
   const groupId = Number(group?.id ?? group?.studentGroupId ?? currentGroup?.id ?? currentGroup?.studentGroupId);
   const version = ++journalVersion;
   currentGroup = group;
-  journalPanel.hidden = false;
+  refreshJournal.hidden = false;
+  refreshJournal.onclick = () => openSubject(entryId, subject, group, true, pairDate);
   const groupName = group ? displayName(group, "Группа") : "Группа";
   document.querySelector("#selected-group-label").textContent = groupName;
   document.querySelector("#journal-title").textContent = `${displayName(subject)} · ${groupName}`;
@@ -201,7 +218,7 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
   } : undefined;
   if (!restore) content.replaceChildren(create("div", "empty", "Загружаем данные журнала…"));
   try {
-    const data = await api(`/api/gradebook/entries/${encodeURIComponent(entryId)}/subjects/${encodeURIComponent(subjectId)}`);
+    const data = verifiedJournal ?? await api(`/api/gradebook/entries/${encodeURIComponent(entryId)}/subjects/${encodeURIComponent(subjectId)}`);
     if (version !== journalVersion) return;
     content.replaceChildren();
     const editable = subject.editable === true;
@@ -217,13 +234,13 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
       [groupId, Number(entryId), Number(subjectId)].every((value) => Number.isSafeInteger(value) && value > 0)
       ? {group: groupId, entry: Number(entryId), subject: Number(subjectId)}
       : null;
-    const context = {pairDate, drag:null, ids, model, refresh:id=>openSubject(entryId,subject,group,true,pairDate,id)};
+    const context = {pairDate, drag:null, ids, model, refresh:(id, journal) => openSubject(entryId, subject, group, true, pairDate, id, journal)};
     renderIssueAction(model, ids, context.refresh, pairDate);
     const table = renderGradebookTable(model, editable || attendance ? (student, lesson) => {
       if (version !== journalVersion) return;
       gradeDialog(student, lesson, {
         group: groupId, entry: Number(entryId), subject: Number(subjectId), editable, attendance,
-      }, () => openSubject(entryId, subject, group,true,pairDate));
+      }, journal => openSubject(entryId, subject, group, true, pairDate, null, journal));
     } : undefined, context);
     if (table) content.append(create("p", "table-scroll-tip", "Прокрутите таблицу вбок, чтобы увидеть другие даты."), table);
     else {
@@ -270,7 +287,7 @@ async function openScheduleJournal(groupId, subjectId, group, lessonDate, subjec
   const groupInfo = {...(group || {}), id: groupId};
   subjectList.replaceChildren(create("div", "empty", "Чтобы посмотреть список предметов, выберите группу."));
   currentGroup = groupInfo;
-  journalPanel.hidden = false;
+  refreshJournal.hidden = true;
   document.querySelector("#selected-group-label").textContent = displayName(groupInfo, "Группа");
   document.querySelector("#journal-title").textContent = `${displayName(subject, "Предмет")} · ${displayName(groupInfo, "Группа")}`;
   goToSection("journal-panel", document.querySelector("#journal-title"));
@@ -391,7 +408,7 @@ function gradeDialog(student, lesson, ids, refresh) {
     const task = tasks.find(t => String(t.id) === chooser.value);
     status.textContent = "Сохраняем и сверяем с журналом…";
     try {
-      const result = await api("/api/gradebook/grade", {method:"PUT", body:JSON.stringify({
+      const result = await api("/api/gradebook/grade?journal=1", {method:"PUT", body:JSON.stringify({
         ...ids, student:student.id, lesson:lesson.id, task:task?.id,
         title:task?.topic || task?.name || task?.title || "", date, value:rating.value || null, expected:set,
         kind:chooser.value === "attendance" ? "attendance" : "grade", reason:reason.value,
@@ -399,7 +416,7 @@ function gradeDialog(student, lesson, ids, refresh) {
       if (result.verified !== true) throw Error("Сохранение не подтверждено.");
       dialog.close();
       showToast("Запись подтверждена журналом.");
-      await refresh();
+      await refresh(result.journal);
     } catch (error) {
       status.textContent = error.message;
       cancel.disabled = false;
@@ -423,13 +440,14 @@ function gradeDialog(student, lesson, ids, refresh) {
         if (busy || add.disabled) return;
         busy=true; dialog.querySelectorAll("button,input,select").forEach(el=>{el.disabled=true;});
         try {
-          const result=await api("/api/gradebook/task",{method:"POST",body:JSON.stringify({...ids,lesson:lesson.id,date:lesson.date,topic:name.value.trim()})});
+          const result=await api("/api/gradebook/task?journal=1",{method:"POST",body:JSON.stringify({...ids,lesson:lesson.id,date:lesson.date,topic:name.value.trim()})});
           if(!result.verified)throw Error("Проверьте список заданий.");
-          dialog.close(); await refresh(); showToast("Задание создано. Выберите ячейку для оценки.");
+          dialog.close(); await refresh(result.journal); showToast("Задание создано. Выберите ячейку для оценки.");
         } catch(e){status.textContent=e.message;cancel.disabled=false;cancel.textContent="Перечитать журнал";cancel.onclick=()=>{dialog.close();refresh();};}
         finally{busy=false;}
       };
-      dialog.append(name,add);
+      dialog.append(create("h3", "", "Задание для всей группы"),
+        create("p", "dialog-subtitle", "Введите название и создайте задание. Затем откройте ячейку студента для оценки."), name, add);
     }
     const a = create("a","","Открыть журнал группы и добавить задание");
     a.href = "https://prof.obramur.ru/journal/#/gradebook/" + ids.group;
@@ -649,6 +667,65 @@ function renderGradebookTable(model, edit, context) {
   return wrapper;
 }
 
+function planKey(ids, activity) {
+  return ["ris-ktp", profile.key, ids.group, ids.entry, ids.subject, activity].join("/");
+}
+
+function readPlan(key) {
+  try {
+    const plan = JSON.parse(localStorage.getItem(key));
+    return typeof plan?.key === "string" && /^\d{4}-\d{2}-\d{2}$/.test(plan.date) ? plan : null;
+  } catch { return null; }
+}
+
+function planDialog(key, name, slots, changed) {
+  const dialog = create("dialog", "grade-dialog");
+  dialog.setAttribute("aria-label", "Планирование темы");
+  const dates = create("select");
+  dates.setAttribute("aria-label", "Планируемая пара");
+  dates.append(new Option(slots.length ? "Выберите свободную пару" : "Свободных пар нет", ""));
+  const draft = readPlan(key);
+  for (const slot of slots) {
+    const date = day(slot.l);
+    const label = date.split("-").reverse().join(".") + " · " + formatHours(slot.free) + " ч · №" +
+      (slot.l.scheduleLessonId || slot.l.id || "1");
+    dates.append(new Option(label, slot.key, false, draft?.key === slot.key && draft.date === date));
+  }
+  const save = create("button", "primary-button", "Сохранить план");
+  save.disabled = !dates.value;
+  dates.onchange = () => { save.disabled = !dates.value; };
+  const cancel = create("button", "secondary-button", "Отмена");
+  cancel.onclick = () => dialog.close();
+  const status = create("p", "dialog-hint", "План виден в этом браузере. Для записи в РИСОбраз нажмите «Выдать» и подтвердите выдачу.");
+  function storePlan(slot) {
+    try {
+      if (slot) localStorage.setItem(key, JSON.stringify({key:slot.key, date:day(slot.l)}));
+      else localStorage.removeItem(key);
+    } catch {
+      status.textContent = "Браузер блокирует сохранение плана.";
+      return;
+    }
+    changed();
+    dialog.close();
+  }
+  save.onclick = () => {
+    const slot = slots.find(item => item.key === dates.value);
+    if (slot) storePlan(slot);
+  };
+  dialog.append(create("h2", "", "Запланировать выдачу"), create("p", "", name), dates, status);
+  if (draft) {
+    const remove = create("button", "quiet-button", "Убрать из плана");
+    remove.onclick = () => storePlan(null);
+    dialog.append(remove);
+  }
+  const actions = create("div", "dialog-actions");
+  actions.append(cancel, save);
+  dialog.append(actions);
+  dialog.onclose = () => dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 function renderKtp(model, ids, refresh, context) {
   const program = model?.workingProgram;
   const topics = Array.isArray(program?.topics) ? program.topics : [];
@@ -665,18 +742,53 @@ function renderKtp(model, ids, refresh, context) {
       `${topics.length} тем · ${allActivities.length} работ · ${formatHours(totalHours)} ч в плане`));
   }
   section.append(summary);
-  const issued = new Map();
+  const issued = issuedHours(model);
   const dates = new Map();
   for (const lesson of model.lessons || []) {
     for (const [id, hours] of Object.entries(lesson.plannedLessons || {})) {
       if (hours > 0) dates.set(id, [...(dates.get(id) || []), String(lesson.date).slice(0,10).split("-").reverse().join(".")]);
-      if (typeof hours === "number" && hours >= 0)
-        issued.set(id, (issued.get(id) || 0) + hours);
+
     }
   }
   const list = create("div", "ktp-list");
+  const controls = create("div", "ktp-controls");
+  const search = create("input");
+  search.type = "search";
+  search.placeholder = "Номер темы или название работы";
+  search.setAttribute("aria-label", "Поиск по темам КТП");
+  const filter = create("select");
+  filter.setAttribute("aria-label", "Статус работы");
+  const states = [["all","Все работы"], ["new","Не выдано"], ["planned","Запланировано"], ["partial","Частично выдано"], ["issued","Выдано"]];
+  const nothing = create("p", "empty", "По этим условиям работ нет.");
+  controls.append(search, filter);
+  section.append(controls);
+  function filterRows() {
+    const query = normalizeName(search.value);
+    for (const card of list.children) {
+      const heading = normalizeName(card.querySelector(".ktp-topic-heading").textContent);
+      const rows = card.querySelectorAll("li");
+      for (const row of rows) {
+        const matches = heading.includes(query) || normalizeName(row.querySelector(".ktp-activity-name").textContent).includes(query);
+        row.hidden = !matches || (filter.value !== "all" && !row.dataset.states.split(" ").includes(filter.value));
+      }
+      card.hidden = rows.length ? !card.querySelector("li:not([hidden])") : filter.value !== "all" || !heading.includes(query);
+    }
+    nothing.hidden = !!list.querySelector("article:not([hidden])");
+  }
+  function updateCounts() {
+    const selected = filter.value || "all";
+    filter.replaceChildren();
+    for (const [key,label] of states) {
+      const count = key === "all" ? allActivities.length : list.querySelectorAll('li[data-states~="' + key + '"]').length;
+      filter.append(new Option(label + " · " + count, key));
+    }
+    filter.value = selected;
+    filterRows();
+  }
+  search.oninput = filter.onchange = filterRows;
+  const slots = availableSlots(model.lessons || [], null);
   topics.forEach((topic, index) => {
-    const code = (topic.sectionIndex != null && topic.index != null ? topic.sectionIndex + "." + topic.index : "") || topic.code || topic.number || topic.topicNumber || String(index + 1);
+    const code = topicCode(topic, index);
     const title = topic.title || topic.name || topic.content || `Тема ${code}`;
     const activities = Array.isArray(topic.lessons) ? topic.lessons : [];
     const topicTotal = activities.length
@@ -700,16 +812,41 @@ function renderKtp(model, ids, refresh, context) {
         info.append(create("span", "ktp-activity-name", String(activityName)));
         const actual = issued.get(String(activity.id)) ?? 0;
         const done = activity.duration > 0 && actual >= activity.duration;
-        const status = done ? "Выдано" : actual > 0 ? "Частично выдано" : "В плане";
+        const status = done ? "Выдано" : actual > 0 ? "Частично выдано" : "Не выдано";
         const meta = [status, `${formatHours(actual)} из ${activity.duration ?? "?"} ч`].filter(Boolean).join(" · ");
         info.append(create("span", "ktp-activity-meta " + (done ? "issued" : actual > 0 ? "partial" : ""), meta));
         const when = dates.get(String(activity.id));
         if (when) info.append(create("small","ktp-dates",[...new Set(when)].join(" · ")));
+        row.dataset.states = done ? "issued" : actual ? "partial" : "new";
         const action = create("div", "ktp-activity-action");
         if (ids && !done && program.isApproved === true && activity.id) {
           const assign = create("button","secondary-button ktp-assign","Выдать");
           assign.type = "button";
-          assign.onclick = () => issueLessonDialog(model, ids, refresh, context.pairDate, activity.id);
+          let plannedSlot;
+          if (profile?.key) {
+            const key = planKey(ids, activity.id);
+            const plan = create("button", "secondary-button", "Запланировать");
+            const note = create("span", "ktp-plan");
+            info.append(note);
+            const eligible = slots.filter(slot => !(slot.l.plannedLessons?.[activity.id] > 0));
+            function showPlan() {
+              const draft = readPlan(key);
+              plannedSlot = eligible.find(slot => slot.key === draft?.key && day(slot.l) === draft.date);
+              row.dataset.states = (actual ? "partial" : "new") + (draft ? " planned" : "");
+              note.hidden = !draft;
+              note.textContent = draft ? "Запланировано на " + draft.date.split("-").reverse().join(".") +
+                (plannedSlot ? "" : " · выберите другую пару") : "";
+              plan.textContent = draft ? "Изменить план" : "Запланировать";
+              assign.disabled = Boolean(draft && !plannedSlot);
+            }
+            showPlan();
+            plan.onclick = () => planDialog(key, activityName, eligible, () => {
+              showPlan();
+              updateCounts();
+            });
+            action.append(plan);
+          }
+          assign.onclick = () => issueLessonDialog(model, ids, refresh, context.pairDate, activity.id, plannedSlot?.key);
           action.append(assign);
           row.draggable=true;
           row.ondragstart=e=>{
@@ -729,13 +866,9 @@ function renderKtp(model, ids, refresh, context) {
     }
     list.append(card);
   });
-  section.append(list);
+  section.append(list, nothing);
+  updateCounts();
   return section;
-}
-
-function topicCode(topic, index) {
-  return (topic.sectionIndex != null && topic.index != null ? topic.sectionIndex + "." + topic.index : "") ||
-    topic.code || topic.number || topic.topicNumber || String(index + 1);
 }
 
 function issuedHours(model) {
@@ -765,7 +898,7 @@ function renderIssueAction(model, ids, refresh, pairDate) {
   }
   actions.querySelector(".journal-issue")?.remove();
   if (!ids) return;
-  const issue = create("button", "primary-button journal-issue", "Выдать занятие");
+  const issue = create("button", "primary-button journal-issue", "Выдать тему КТП");
   issue.type = "button";
   issue.onclick = () => issueLessonDialog(model, ids, refresh, pairDate);
   actions.append(issue);
@@ -774,25 +907,14 @@ function renderIssueAction(model, ids, refresh, pairDate) {
 function issueLessonDialog(model, ids, refresh, pairDate = "", preferredWork = null, preferredLessonKey = "") {
   if (!ids) return;
   const dialog = create("dialog", "grade-dialog issue-dialog");
-  dialog.setAttribute("aria-label", "Выдать занятие");
+  dialog.setAttribute("aria-label", "Выдать тему КТП");
   const topics = Array.isArray(model?.workingProgram?.topics) ? model.workingProgram.topics : [];
-  const activityById = new Map();
-  for (const topic of topics) {
-    for (const activity of topic.lessons || []) {
-      const id = Number(activity.id);
-      if (Number.isSafeInteger(id) && id > 0) activityById.set(String(id), activity);
-    }
-  }
   const issued = issuedHours(model);
+  const remaining = remainingWorks(topics, issued);
+  for (const item of remaining) item.searchText = normalizeName([item.code, item.heading, item.name].join(" "));
   const lessons = Array.isArray(model?.lessons) ? model.lessons : [];
   const slots = availableSlots(lessons, null);
-  const slotHasWork = (slot, activityId) => {
-    const activity = activityById.get(String(activityId));
-    const total = Number(activity?.duration);
-    return Boolean(slot && activity && Number.isFinite(total) && total > 0 &&
-      (issued.get(String(activityId)) || 0) < total &&
-      Number(slot.l.plannedLessons?.[String(activityId)] || 0) === 0);
-  };
+  const fits = (slot, key) => slot && !(slot.l.plannedLessons?.[key] > 0);
   const dates = create("select");
   dates.id = "issue-lesson-date";
   dates.setAttribute("aria-label", "Дата занятия");
@@ -800,23 +922,29 @@ function issueLessonDialog(model, ids, refresh, pairDate = "", preferredWork = n
   for (const slot of slots) perDay.set(day(slot.l), (perDay.get(day(slot.l)) || 0) + 1);
   for (const slot of slots) {
     const date = day(slot.l);
-    const suffix = slot.l.id ? "занятие" : "создать занятие";
-    const number = perDay.get(date) > 1 ? " №" + (slot.l.scheduleLessonId || slot.l.id || "") : "";
+    const number = perDay.get(date) > 1 ? " · №" + (slot.l.scheduleLessonId || slot.l.id || "") : "";
     dates.append(new Option(
-      date.split("-").reverse().join(".") + " · свободно " + formatHours(slot.free) + " ч · " + suffix + number,
+      date.split("-").reverse().join(".") + number + " · свободно " + formatHours(slot.free) + " ч",
       slot.key
     ));
   }
   if (!slots.length) dates.append(new Option("Нет свободных пар", ""));
   dates.disabled = !slots.length;
 
-  const search = create("input"); search.type="search"; search.placeholder="Название работы или номер темы"; search.setAttribute("aria-label","Найти работу");
-  const work = create("select"); work.size=4;
-  work.id = "issue-lesson-work";
+  const work = create("button", "work-choice");
+  work.type = "button";
   work.setAttribute("aria-label", "Работа по КТП");
-  const selectedWork = create("p", "selected-work");
-  selectedWork.id = "issue-work-selection";
-  work.setAttribute("aria-describedby", selectedWork.id);
+  const search = create("input");
+  search.type = "search";
+  search.placeholder = "Номер темы или название работы";
+  search.setAttribute("aria-label", "Найти работу");
+  const results = create("div", "work-results");
+  const back = create("button", "secondary-button", "Назад к занятию");
+  const body = create("div", "issue-body");
+  const picker = create("div", "work-picker");
+  const footer = create("div", "issue-footer");
+  picker.hidden = true;
+  picker.append(create("h2", "", "Выберите работу по КТП"), search, results, back);
   const hours = create("input");
   hours.id = "issue-lesson-hours";
   hours.type = "number";
@@ -836,55 +964,86 @@ function issueLessonDialog(model, ids, refresh, pairDate = "", preferredWork = n
   save.setAttribute("aria-describedby", status.id);
 
   let works = [];
-  const currentSlot = () => slots.find((slot) => slot.key === dates.value);
-  const currentWork = () => works.find((item) => String(item.activity.id) === work.value);
+  let selected;
+  const currentSlot = () => slots.find(slot => slot.key === dates.value);
 
-  function rebuildWorks(preselect) {
-    const slot = currentSlot();
-    works = [];
-    work.replaceChildren();
-    for (const [index, topic] of topics.entries()) {
-      const group = document.createElement("optgroup");
-      group.label = "Тема " + topicCode(topic, index) + ": " + (topic.title || topic.name || "без названия");
-      let added = false;
-      for (const activity of topic.lessons || []) {
-        if (search.value && !(group.label+" "+activity.name).toLocaleLowerCase("ru").includes(search.value.trim().toLocaleLowerCase("ru"))) continue;
-        const id = Number(activity.id);
-        const total = Number(activity.duration);
-        if (!Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(total) || total <= 0) continue;
-        const used = issued.get(String(id)) || 0;
-        if (used >= total) continue;
-        if (slot && Number(slot.l.plannedLessons?.[String(id)] || 0) > 0) continue;
-        group.append(new Option(
-          (activity.name || "Работа без названия") + " · осталось " + formatHours(total - used) + " ч",
-          String(id)
-        ));
-        works.push({activity, remaining: total - used});
-        added = true;
-      }
-      if (added) work.append(group);
-    }
-    if (!works.length) {
-      work.append(new Option("Нет доступных работ", ""));
-      work.disabled = true;
-      return;
-    }
-    work.disabled = false;
-    work.value = preselect && works.some((item) => String(item.activity.id) === String(preselect))
-      ? String(preselect)
-      : String(works[0].activity.id);
+  function describe(item, button) {
+    button.replaceChildren(
+      create("span", "work-heading", item.heading),
+      create("strong", "work-name", item.name),
+      create("span", "work-balance", (item.used ? "Частично выдано · осталось " : "Не выдано · ") + formatHours(item.remaining) + " ч")
+    );
   }
 
+  function displayChoice() {
+    work.disabled = !works.length;
+    if (selected) {
+      describe(selected, work);
+      work.append(create("span", "work-change", "Изменить работу"));
+    } else {
+      work.textContent = !currentSlot() ? "Сначала выберите дату" : works.length ? "Выбрать работу по КТП" : "Нет доступных работ";
+    }
+  }
+
+  function rebuildWorks(key) {
+    const slot = currentSlot();
+    works = remaining.filter(item => fits(slot, item.key));
+    selected = works.find(item => item.key === String(key));
+    if (!key && works.length === 1) selected = works[0];
+    displayChoice();
+  }
+
+  function closePicker() {
+    picker.hidden = true;
+    body.hidden = footer.hidden = false;
+    work.focus();
+  }
+
+  function listWorks() {
+    const query = normalizeName(search.value);
+    const items = works.filter(item => item.searchText.includes(query));
+    const fragment = document.createDocumentFragment();
+    for (const item of items) {
+      const option = create("button", "work-choice");
+      option.type = "button";
+      describe(item, option);
+      if (item === selected) {
+        option.setAttribute("aria-current", "true");
+        option.append(create("span", "work-change", "Выбрано"));
+      }
+      option.onclick = () => {
+        selected = item;
+        displayChoice();
+        syncHours();
+        validate();
+        closePicker();
+      };
+      fragment.append(option);
+    }
+    if (!items.length) fragment.append(create("p", "empty", "Работы не найдены. Измените запрос."));
+    results.replaceChildren(fragment);
+    results.scrollTop = 0;
+  }
+  search.oninput = listWorks;
+  back.onclick = closePicker;
+  work.onclick = () => {
+    body.hidden = footer.hidden = true;
+    picker.hidden = false;
+    search.value = "";
+    listWorks();
+    search.focus();
+  };
+
   function maxHours() {
-    const slot = currentSlot(), item = currentWork();
+    const slot = currentSlot(), item = selected;
     return slot && item ? Math.max(0, Math.floor(Math.min(slot.free, item.remaining))) : 0;
   }
 
-  function syncHours(reset) {
+  function syncHours() {
     const max = maxHours();
     hours.max = String(max);
-    if (reset || !hours.value || hours.valueAsNumber > max)
-      hours.value = max > 0 ? String(max) : "";
+    hours.disabled = !max;
+    hours.value = max ? String(max) : "";
   }
 
   function defaultDeadline(slot) {
@@ -909,9 +1068,7 @@ function issueLessonDialog(model, ids, refresh, pairDate = "", preferredWork = n
   }
 
   function validate() {
-    const slot = currentSlot(), item = currentWork(), max = maxHours();
-    selectedWork.textContent = item?.activity.name || "";
-    selectedWork.hidden = !selectedWork.textContent;
+    const slot = currentSlot(), item = selected, max = maxHours();
     let why = "";
     if (![ids.group, ids.entry, ids.subject].every((value) => Number.isSafeInteger(value) && value > 0))
       why = "Не удалось определить группу или предмет журнала. Обновите страницу и откройте журнал заново.";
@@ -931,7 +1088,9 @@ function issueLessonDialog(model, ids, refresh, pairDate = "", preferredWork = n
       why = "Срок задания должен быть не раньше даты занятия.";
     save.disabled = Boolean(why);
     status.classList.toggle("error", Boolean(why));
-    status.textContent = why || "Свободно на паре: " + formatHours(slot.free) + " ч. У работы осталось " + formatHours(item.remaining) + " ч.";
+    status.textContent = why || (slot.l.id ? "В РИСОбраз будет выдана тема" : "В РИСОбраз будет создано занятие и выдана тема") +
+      " на " + day(slot.l).split("-").reverse().join(".") + " · " + formatHours(hours.valueAsNumber) + " ч.";
+    if (why && !item && works.length) status.classList.remove("error");
   }
 
   const field = (caption, control) => {
@@ -942,32 +1101,29 @@ function issueLessonDialog(model, ids, refresh, pairDate = "", preferredWork = n
 
   dates.onchange = () => {
     syncDeadline();
-    rebuildWorks(work.value);
-    syncHours(true);
-    validate();
-  };
-  work.onchange = () => {
-    syncHours(true);
+    rebuildWorks(selected?.key);
+    syncHours();
     validate();
   };
   hours.oninput = deadline.oninput = validate;
   cancel.onclick = () => dialog.close();
 
   let busy = false;
-  let failed = false;
-  dialog.oncancel = (event) => { if (busy) event.preventDefault(); };
+  dialog.oncancel = event => {
+    if (busy || !picker.hidden) event.preventDefault();
+    if (!picker.hidden) closePicker();
+  };
   dialog.onclose = () => dialog.remove();
   save.onclick = async () => {
-    const slot = currentSlot(), item = currentWork();
+    const slot = currentSlot(), item = selected;
     if (busy || save.disabled || !slot || !item) return;
     busy = true;
-    failed = false;
     dates.disabled = work.disabled = hours.disabled = deadline.disabled = save.disabled = cancel.disabled = true;
     status.classList.remove("error");
     status.textContent = "Выдаём и сверяем с журналом…";
     try {
       const activity = item.activity;
-      const result = await api("/api/gradebook/topic", {method: "PUT", body: JSON.stringify({
+      const result = await api("/api/gradebook/topic?journal=1", {method: "PUT", body: JSON.stringify({
         ...ids,
         slotKey: slot.key,
         lesson: slot.l.id,
@@ -981,61 +1137,50 @@ function issueLessonDialog(model, ids, refresh, pairDate = "", preferredWork = n
       })});
       if (result.verified !== true) throw new Error("Проверьте выдачу в журнале.");
       if (dialog.isConnected) dialog.close();
-      showToast("Тема выдана. Проверьте часы в журнале.");
-      await refresh(result.lessonId);
+      if (profile?.key) {
+        const key = planKey(ids, activity.id);
+        const plan = readPlan(key);
+        if (plan && (plan.key === slot.key || item.remaining <= hours.valueAsNumber)) {
+          try { localStorage.removeItem(key); } catch {}
+        }
+      }
+      showToast("Выдача подтверждена в РИСОбраз.");
+      await refresh(result.lessonId, result.journal);
     } catch (error) {
-      failed = true;
-      const detail = error.message === "Проверьте занятие и часы."
-        ? " (group=" + ids.group + ", entry=" + ids.entry + ", subject=" + ids.subject +
-          ", activity=" + Number(item?.activity?.id) + ", hours=" + hours.valueAsNumber + ")"
-        : "";
-      status.textContent = error.message + detail;
+      status.textContent = error.message;
       status.classList.add("error");
       cancel.disabled = false;
       cancel.textContent = "Перечитать журнал";
       cancel.onclick = () => { dialog.close(); refresh(); };
     } finally {
       busy = false;
-      if (dialog.isConnected && !failed) {
-        dates.disabled = !slots.length;
-        work.disabled = !works.length;
-        hours.disabled = deadline.disabled = false;
-        cancel.disabled = false;
-        validate();
-      }
     }
   };
 
-  const base = (preferredLessonKey && slots.find((slot) => slot.key === preferredLessonKey)) ||
-    (pairDate && slots.find((slot) => day(slot.l) === String(pairDate).slice(0, 10))) ||
-    suggestSlot(slots, lessons, pairDate) || slots[0];
-  const preferred = preferredWork && base && !slotHasWork(base, preferredWork)
-    ? slots.find((slot) => day(slot.l) >= day(base.l) && slotHasWork(slot, preferredWork)) ||
-      slots.find((slot) => slotHasWork(slot, preferredWork)) || base
-    : base;
-  dates.value = preferred?.key || "";
+  const eligible = preferredWork ? slots.filter(slot => fits(slot, preferredWork)) : slots;
+  const matchingDay = eligible.filter(slot => day(slot.l) === pairDate);
+  const suggested = matchingDay.length === 1 ? matchingDay[0] : suggestSlot(eligible, lessons, pairDate);
+  const initial = preferredLessonKey ? slots.find(slot => slot.key === preferredLessonKey)
+    : suggested || (eligible.length === 1 ? eligible[0] : null);
+  if (!initial && slots.length) dates.prepend(new Option("Выберите дату и пару", ""));
+  dates.value = initial?.key || "";
   rebuildWorks(preferredWork);
   syncDeadline();
-  syncHours(true);
+  syncHours();
   validate();
 
   const actions = create("div", "dialog-actions");
   actions.append(cancel, save);
-  search.oninput=()=>{rebuildWorks(work.value);syncHours(true);validate();};
-  const hint = create("p", "dialog-hint", slots.length
-    ? `Свободных пар: ${slots.length}. Сначала выберите дату — подходящие работы подберутся автоматически.`
-    : "Свободных пар для выдачи нет.");
-  dialog.append(
-    create("h2", "", "Выдать занятие"),
+  const fields = create("div", "issue-fields");
+  fields.append(field("Часы", hours), field("Срок сдачи задания", deadline));
+  body.append(
+    create("h2", "", "Выдать тему КТП"),
     create("p", "dialog-subtitle", document.querySelector("#journal-title").textContent),
-    hint,
     field("Дата занятия", dates),
-    field("Поиск по КТП",search), field("Работа по КТП", work), selectedWork,
-    field("Часы", hours),
-    field("Срок задания · подставляется следующая дата", deadline),
-    status,
-    actions
+    create("span", "dialog-field-caption", "Работа по КТП"), work, fields
   );
+  footer.append(status, actions);
+  dialog.append(body, footer, picker);
   document.body.append(dialog);
   dialog.showModal();
 }
@@ -1140,7 +1285,7 @@ function renderSchedule(raw, from, to) {
   scheduleContent.append(grid);
 }
 
-function renderScheduleLessons(entry, date) {
+function renderScheduleLessons(entry, date, detailed = false) {
   const body = create("div", "day-body");
   const events = Array.isArray(entry?.lessons) ? entry.lessons : [];
   const lessonRows = events.flatMap((event) => {
@@ -1169,7 +1314,14 @@ function renderScheduleLessons(entry, date) {
     button.append(create("span", "lesson-name", displayName(subject, "Предмет не указан")));
     const groupLabel = group?.name || group?.code || "Группа не указана";
     const room = roomName(lesson.classroom || lesson.room);
-    button.append(create("span", "lesson-meta", [groupLabel, room].filter(Boolean).join(" · ")));
+    const details = [groupLabel, room];
+    if (detailed) {
+      if (group?.name || group?.code) details[0] = "Группа " + groupLabel;
+      if (room && !/^ауд/i.test(room)) details[1] = "Ауд. " + room;
+      if (lesson.subgroup?.name) details.push(lesson.subgroup.name);
+      if (lesson.lessonType?.name) details.push(lesson.lessonType.name);
+    }
+    button.append(create("span", "lesson-meta", details.filter(Boolean).join(" · ")));
     if (groupId && subjectId) {
       const action = create("span", "lesson-action", "Открыть журнал");
       action.append(icon("forward"));
@@ -1181,28 +1333,91 @@ function renderScheduleLessons(entry, date) {
   return body;
 }
 
+// Keep only the most recent timetable and share concurrent reads for the same period.
+let timetable;
 function readTimetable(teacherId, from, to) {
-  return api(`/api/schedule/timetable?teacherId=${encodeURIComponent(teacherId)}&from=${from}&to=${to}`);
+  const path = "/api/schedule/timetable?teacherId=" + encodeURIComponent(teacherId) + "&from=" + from + "&to=" + to;
+  if (timetable?.path === path && timetable.expires > Date.now()) return timetable.request;
+  const entry = {path, expires: Infinity};
+  entry.request = api(path).then(data => {
+    if (!scheduleDays(data)) throw new Error("Портал не вернул расписание.");
+    entry.expires = Date.now() + 30000;
+    return data;
+  }).catch(error => {
+    if (timetable === entry) timetable = null;
+    throw error;
+  });
+  timetable = entry;
+  return entry.request;
+}
+
+function firstTeachingDay(data, from, to) {
+  const days = scheduleDays(data).filter(entry => {
+    const date = scheduleDayDate(entry);
+    return date >= from && date <= to && Array.isArray(entry.lessons) &&
+      entry.lessons.some(event => Array.isArray(event.lessons) && event.lessons.length);
+  });
+  return days.sort((a,b) => scheduleDayDate(a).localeCompare(scheduleDayDate(b)))[0];
 }
 
 async function loadToday() {
   const version = ++todayVersion;
   const now = new Date();
   const date = toIsoDate(now);
+  todayContent.dataset.day = date;
   document.querySelector("#today-date").textContent = now.toLocaleDateString("ru-RU", {
     weekday: "long", day: "numeric", month: "long", year: "numeric",
   });
+  if (appliedTeacher) {
+    const teacher = [...teacherSelect.options].find(option => option.value === appliedTeacher);
+    if (teacher) document.querySelector("#today-date").append(" · " + teacher.text);
+  }
   if (!appliedTeacher) {
     todayContent.replaceChildren(create("div", "empty", "Выберите преподавателя в расписании."));
+    const choose = create("a", "secondary-button home-schedule-link", "Выбрать преподавателя");
+    choose.href = "#schedule";
+    todayContent.append(choose);
     return;
   }
   todayContent.replaceChildren(create("div", "empty", "Загружаем занятия на сегодня…"));
   try {
-    const raw = await readTimetable(appliedTeacher, date, date);
+    const range = weekRange(now, 0);
+    const raw = await readTimetable(appliedTeacher, range.from, range.to);
     if (version !== todayVersion) return;
-    const days = scheduleDays(raw);
-    if (!days) throw new Error("Портал не вернул расписание на сегодня.");
-    todayContent.replaceChildren(renderScheduleLessons(days.find(entry => scheduleDayDate(entry) === date), date));
+    let entry = firstTeachingDay(raw, date, range.to);
+    if (entry && scheduleDayDate(entry) === date) {
+      todayContent.replaceChildren(renderScheduleLessons(entry, date, true));
+      return;
+    }
+    const empty = create("p", "today-empty", "Сегодня нет пар.");
+    todayContent.replaceChildren(empty);
+    if (!entry) {
+      const start = new Date(range.to + "T12:00:00");
+      start.setDate(start.getDate() + 1);
+      const end = new Date(now);
+      end.setDate(now.getDate() + 30);
+      const from = toIsoDate(start), to = toIsoDate(end);
+      const loading = create("p", "today-empty", "Ищем ближайшие занятия…");
+      todayContent.append(loading);
+      try {
+        const future = await readTimetable(appliedTeacher, from, to);
+        if (version !== todayVersion) return;
+        entry = firstTeachingDay(future, from, to);
+      } catch {
+        if (version === todayVersion) loading.textContent = "Не удалось загрузить ближайшие занятия. Откройте расписание ещё раз.";
+        return;
+      }
+      loading.remove();
+    }
+    if (!entry) {
+      empty.textContent = "Сегодня нет пар. На ближайшие 30 дней занятий в расписании нет.";
+      return;
+    }
+    const next = scheduleDayDate(entry);
+    const label = new Date(next + "T12:00:00").toLocaleDateString("ru-RU", {
+      weekday:"long", day:"numeric", month:"long", year:"numeric"
+    });
+    todayContent.append(create("h2", "next-day", "Ближайшие пары · " + label), renderScheduleLessons(entry, next, true));
   } catch (error) {
     if (version === todayVersion) todayContent.replaceChildren(create("div", "error-box", error.message));
   }
@@ -1210,8 +1425,7 @@ async function loadToday() {
 
 async function loadSchedule() {
   const version = ++scheduleVersion;
-  journalVersion++;
-  journalPanel.hidden = true;
+  scheduleRequested = true;
   const { from, to } = weekRange();
   document.querySelector("#week-caption").textContent = formatWeekCaption(from, to);
   const weekButton = document.querySelector("#current-week");
@@ -1278,7 +1492,8 @@ async function loadTeachers() {
   try {
     renderTeachers(await api("/api/schedule/teachers"));
     appliedTeacher = teacherSelect.value;
-    await Promise.all([loadToday(), teacherSelect.options.length > 1 && loadSchedule()]);
+    if (!document.querySelector("#schedule").hidden && !scheduleRequested) void loadSchedule();
+    await loadToday();
   } catch {
     const message = "Не удалось загрузить преподавателей. Можно открыть предмет через каталог групп.";
     scheduleContent.replaceChildren(create("div", "error-box", message));
@@ -1292,7 +1507,7 @@ function showWorkspace() {
   workspaceNav.hidden = false;
   document.querySelector("#logout").hidden = document.documentElement.hasAttribute("data-preview");
   setConnection(true);
-  void loadGroups().catch(() => {}); // The catalog displays its own error.
+  if (location.hash) showSection(location.hash);
   void loadTeachers();
 }
 
@@ -1319,31 +1534,40 @@ loginForm.addEventListener("submit", async (event) => {
   }
 });
 
-workspaceNav.addEventListener("click", (event) => {
-  const link = event.target.closest("a");
+function showSection(hash) {
+  if (hash === "#journal-panel" && !refreshJournal.hidden) {
+    const returning = journalPanel.hidden;
+    goToSection("journal-panel", document.querySelector("#journal-title"));
+    if (returning) refreshJournal.click();
+  } else if (hash === "#gradebook" || hash === "#journal-panel") {
+    goToSection("gradebook", document.querySelector("#catalog-title"));
+  } else if (hash === "#schedule") {
+    goToSection("schedule", document.querySelector("#schedule-title"));
+  } else {
+    goToSection("home", document.querySelector("#home-title"));
+    if (appliedTeacher) void loadToday();
+  }
+}
+
+document.addEventListener("click", event => {
+  const link = event.target.closest("#workspace-nav a, .home-schedule-link");
   if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  if (link.hash === "#home") {
-    goToSection("home", document.querySelector("#home-title"));
-  } else if (link.hash === "#schedule") {
-    goToSection("schedule", document.querySelector("#schedule-title"));
-  } else if (link.hash === "#journal-panel" && !journalPanel.hidden) {
-    goToSection("journal-panel", document.querySelector("#journal-title"));
-  } else {
-    catalog.open = true;
-    goToSection("gradebook", catalog.querySelector("summary"));
-  }
+  showSection(link.hash);
 });
-document.querySelector(".home-schedule-link").addEventListener("click", event => {
-  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  goToSection("schedule", document.querySelector("#schedule-title"));
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !workspace.hidden && !document.querySelector("#home").hidden &&
+      appliedTeacher && todayContent.dataset.day !== toIsoDate(new Date())) void loadToday();
+});
+window.addEventListener("popstate", () => {
+  if (!workspace.hidden) showSection(location.hash || "#home");
 });
 document.querySelector("#refresh-groups").addEventListener("click", () => {
   loadGroups().then(() => showToast("Список групп обновлён."), (error) => showToast(error.message));
 });
 
 document.querySelector("#apply-teacher").addEventListener("click", () => {
+  timetable = null;
   appliedTeacher = teacherSelect.value;
   weekOffset = 0;
   loadToday();
@@ -1370,12 +1594,10 @@ document.querySelector("#logout").addEventListener("click", async () => {
     showToast(error.message);
     return;
   }
-  location.reload();
+  location.replace(location.pathname);
 });
 
 try {
-  const health = await api("/api/health");
-  if (!health.ok) throw new Error("local server unavailable");
   const session = await api("/api/session");
   profile = session.profile;
   if (session.authenticated) showWorkspace();

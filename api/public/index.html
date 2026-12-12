@@ -24,7 +24,7 @@
         <a class="nav-item" href="#home" aria-current="location">Главная</a>
         <a class="nav-item" href="#schedule">Расписание</a>
         <a class="nav-item" href="#journal-panel">Журнал</a>
-        <a class="nav-item" href="#gradebook">Группы</a>
+        <a class="nav-item" href="#gradebook">Каталог</a>
       </nav>
     </aside>
 
@@ -54,23 +54,14 @@
         <section id="home" class="panel home-panel" aria-labelledby="home-title">
           <div class="panel-heading">
             <div><h1 id="home-title">Расписание на сегодня</h1><p id="today-date"></p></div>
-            <a class="secondary-button home-schedule-link" href="#schedule">Расписание на две недели</a>
+            <a class="secondary-button home-schedule-link" href="#gradebook">Группы и предметы</a>
           </div>
           <div id="today-content" class="schedule-content" aria-live="polite">
             <div class="empty">Загружаем занятия на сегодня…</div>
           </div>
-          <details class="workspace-guide">
-            <summary>Как пользоваться</summary>
-            <ol>
-              <li>В расписании выберите своё имя и нажмите «Показать». Стрелки переключают недели.</li>
-              <li>Нажмите на пару, чтобы открыть журнал. Другие предметы можно открыть через каталог групп.</li>
-              <li>Нажмите на ячейку студента, чтобы выставить оценку или отметить посещаемость, если у вас есть права на запись.</li>
-              <li>В журнале откройте «Статистика занятий», чтобы проверить проведённые пары и часы, или «Темы КТП», чтобы посмотреть и выдать темы.</li>
-            </ol>
-          </details>
         </section>
 
-        <section id="schedule" class="panel schedule-panel" aria-labelledby="schedule-title">
+        <section id="schedule" hidden class="panel schedule-panel" aria-labelledby="schedule-title">
           <div class="panel-heading schedule-heading">
             <div><h1 id="schedule-title">Расписание</h1><p id="week-caption" aria-live="polite">Выберите преподавателя</p></div>
             <div class="schedule-controls">
@@ -93,13 +84,17 @@
         <section id="journal-panel" class="panel journal-panel" hidden>
           <div class="panel-heading journal-heading">
             <div><h2 id="journal-title">Журнал предмета</h2></div>
+            <button id="refresh-journal" class="secondary-button" type="button" hidden>Обновить журнал</button>
             <span class="read-only-badge">Просмотр</span>
           </div>
           <div id="journal-content" class="journal-content"></div>
         </section>
-        <details id="gradebook" class="catalog"><summary>Каталог групп и предметов<svg class="ui-icon disclosure" aria-hidden="true" focusable="false"><use href="/ui-icons.svg#down"></use></svg></summary>
-        <div class="catalog-actions"><button id="refresh-groups" class="secondary-button" type="button">Обновить список</button></div>
-        <div class="workspace-grid">
+        <section id="gradebook" class="catalog" hidden aria-labelledby="catalog-title">
+          <div class="panel-heading">
+            <h1 id="catalog-title">Группы и предметы</h1>
+            <button id="refresh-groups" class="secondary-button" type="button">Обновить список</button>
+          </div>
+          <div class="workspace-grid">
           <section class="panel groups-panel" aria-labelledby="groups-title">
             <div class="panel-heading">
               <div><h3 id="groups-title">Группы</h3><p>Выберите свою группу</p></div>
@@ -115,7 +110,7 @@
             <div id="subjects" class="item-list"><div class="empty">Здесь появятся предметы из журнала группы.</div></div>
           </section>
         </div>
-        </details>
+        </section>
       </section>
       <div id="toast" class="toast" role="status" aria-live="polite"></div>
     </main>

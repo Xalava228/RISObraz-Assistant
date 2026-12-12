@@ -57,9 +57,9 @@ test("Сайт без расширения открывает журнал се�
           stored.value = b.value;
           return route.fulfill({json:{verified:true}});
         }
-        if (key === "schedule/timetable" && searchParams.get("from") === searchParams.get("to")) {
-          assert.equal(searchParams.get("from"), "2026-12-09");
-          return route.fulfill({json: {days: [{date: "2026-12-09", lessons: [{
+        if (key === "schedule/timetable" && searchParams.get("from") === "2026-12-07") {
+          const timetable = fixture[key] as {days: unknown[]};
+          return route.fulfill({json: {days: [...timetable.days, {date: "2026-12-09", lessons: [{
             startTime: "09:20", endTime: "10:30", lessons: [{studentGroup: group, scheduleSubject: subject}]
           }]}]}});
         }
@@ -74,10 +74,12 @@ test("Сайт без расширения открывает журнал се�
     await expect(page.locator("#groups")).toBeHidden();
     await expect(page.locator("#today-date")).toContainText("9 декабря 2026");
     await expect(page.locator("#today-content .lesson-card")).toContainText("09:20–10:30");
+    await expect(page.locator("#schedule")).toBeHidden();
+    await page.locator('a[href="#schedule"]').click();
     await expect(page.locator("#current-week")).toHaveText("Неделя 50");
     await page.getByRole("button", {name: "Следующая неделя"}).click();
     await expect(page.locator("#current-week")).toHaveText("Неделя 51");
-    await expect(page.locator("#today-content .lesson-card")).toBeVisible();
+    await expect(page.locator("#today-content .lesson-card")).toBeHidden();
     await page.getByRole("button", {name: /Вернуться к текущей неделе/}).click();
     await expect(page.locator("#current-week")).toHaveText("Неделя 50");
     const pairs = page.locator("#schedule").getByRole("button", {name:/Открыть журнал/});
@@ -102,11 +104,12 @@ test("Сайт без расширения открывает журнал се�
     await statistics.getByLabel("Поиск по занятиям").fill("31.12.2026");
     await expect(statistics.getByRole("status")).toContainText("не найдено");
     await statistics.getByLabel("Поиск по занятиям").fill("");
-    await page.locator("#gradebook > summary").click();
+    await page.locator("#workspace-nav a[href='#gradebook']").click();
     await page.locator("#refresh-groups").click();
     await expect(page.locator("#toast")).toContainText("Список групп обновлён");
+    await expect(page.locator("#journal-panel")).toBeHidden();
+    await page.locator("#workspace-nav a[href='#journal-panel']").click();
     await expect(page.locator("#journal-panel")).toBeVisible();
-    await page.locator("#gradebook > summary").click();
     await expect(page.locator(".grade-five")).toHaveCount(2);
     await page.locator(".edit-mark").first().click();
     await expect(page.getByRole("dialog")).toContainText("Сейчас в журнале: 5");
@@ -129,11 +132,13 @@ test("Сайт без расширения открывает журнал се�
     await expect(page.locator(".ktp-activity-meta.partial")).toHaveText("Частично выдано · 1 из 2 ч");
     await page.getByText("Темы КТП", {exact:true}).click();
     await expect(page.locator(".ktp-list")).toBeHidden();
+    await page.locator('a[href="#schedule"]').click();
     await pairs.last().click();
     await expect(page.locator("#journal-content")).toContainText("не найден");
+    await page.locator('a[href="#schedule"]').click();
     periods.push({...periods[0], id: 11});
     await pairs.first().click();
     await expect(page.locator("#journal-content")).toContainText("несколько");
-    assert.deepEqual(journalReads, Array(2).fill("gradebook/entries/7/subjects/44"));
+    assert.deepEqual(journalReads, Array(3).fill("gradebook/entries/7/subjects/44"));
   } finally { await browser.close(); }
 });
