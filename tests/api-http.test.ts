@@ -18,6 +18,25 @@ async function withServer(preview:boolean, run:(base:string)=>Promise<void>, rea
     throw Error("Test server did not start");
   } finally {child.kill();await exit;}
 }
+test("Локальная диагностика не обращается к порталу и закрыта для прокси и браузерных запросов", () =>
+  withServer(false, async base => {
+    const url = base + "/api/diagnostics";
+    const headers = {"x-ris-check":"1"};
+    assert.equal((await fetch(url)).status,404);
+    for (const extra of [{origin:base},{"x-forwarded-for":"127.0.0.1"},{"x-real-ip":"127.0.0.1"},{forwarded:"for=127.0.0.1"}]) {
+      assert.equal((await fetch(url,{headers:{...headers,...extra}})).status,404);
+    }
+    const before = await (await fetch(url,{headers})).json();
+    assert.equal(before.writesEnabled,false);
+    assert.deepEqual(before.lastFiveMinutes,{responses:0,failures:0,invalid:0,throttled:0,unconfirmed:0});
+    const auth = await signIn(base);
+    await fetch(base+"/api/gradebook/groups",{headers:auth});
+    const after = await (await fetch(url,{headers})).json();
+    assert.equal(after.lastFiveMinutes.responses,2);
+    assert.deepEqual(Object.keys(after).sort(),["lastFiveMinutes","uptimeSeconds","writesEnabled"]);
+    assert.deepEqual(await (await fetch(base+"/api/health")).json(),{ok:true,mode:"local"});
+  },true));
+
 test("HTTP API связывает вход, сохранение оценки, проверку журнала и выход", {timeout:15000},()=>withServer(false,async base=>{
   const session=base+"/api/session";
   assert.equal((await fetch(base+"/api/gradebook/groups")).status,401);

@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { PortalError } from "./portal-client.mjs";
+import { diagnostics } from "./diagnostics.mjs";
 
 // A lost response can follow a committed write. Only retry the read.
 export async function confirmedWrite(write, check, message) {
@@ -12,9 +13,12 @@ export async function confirmedWrite(write, check, message) {
       const match = await check(receipt);
       if (match) return match;
     } catch (error) {
-      if ([401, 403].includes(error.status)) throw error;
-      if (error.status === 429) throw new PortalError(message + " " + error.message, 429, error.retryAfter);
+      if ([401, 403, 429].includes(error.status)) {
+        diagnostics.record("unconfirmed");
+        throw new PortalError(message + " " + error.message, error.status, error.retryAfter);
+      }
     }
   }
+  diagnostics.record("unconfirmed");
   throw new PortalError(message, 502);
 }

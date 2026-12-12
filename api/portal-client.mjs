@@ -1,20 +1,26 @@
 import { createHash } from "node:crypto";
-
 import { stat } from "node:fs/promises";
+import { diagnostics } from "./diagnostics.mjs";
 import { RequestQueue, retrySeconds } from "./traffic.mjs";
 
 const transport = new RequestQueue(24, 48);
 const busy = () => new PortalError("Слишком много запросов. Подождите несколько секунд.", 429, 3);
 
-export async function assertWritesEnabled() {
+export async function writesEnabled() {
   if (process.env.RISOBRAZ_READ_ONLY !== "1") {
     try {
       await stat(new URL("./read-only.flag", import.meta.url));
     } catch (error) {
-      if (error.code === "ENOENT") return;
+      if (error.code === "ENOENT") return true;
     }
   }
-  throw new PortalError("Временно доступен только просмотр. Изменения не отправлены.", 503);
+  return false;
+}
+
+export async function assertWritesEnabled() {
+  if (!await writesEnabled()) {
+    throw new PortalError("Временно доступен только просмотр. Изменения не отправлены.", 503);
+  }
 }
 
 const PORTAL_ORIGIN = "https://prof.obramur.ru";
@@ -233,15 +239,22 @@ export class PortalClient {
       }
       if (response.ok) raw = await response.text();
       else void response.body?.cancel().catch(() => {});
-    } catch {
-      throw new PortalError("Не удалось связаться с порталом RISОбраз.", 502);
+    } catch (error) {
+      if (!options.logout) diagnostics.record("failures");
+      if (error.name === "TimeoutError") throw new PortalError("РИСОбраз не ответил вовремя. Повторите позже.", 504);
+      throw new PortalError("Не удалось связаться с порталом РИСОбраз.", 502);
     }
 
     if (!options.allowUnauthenticated && !this.#authenticated) throw new PortalError("Войдите снова.", 401);
     if (response.status === 429) {
+      diagnostics.record("throttled");
       const seconds = retrySeconds(response.headers.get("retry-after"));
       this.#pausedUntil = Math.max(this.#pausedUntil, Date.now() + seconds * 1000);
       throw this.#throttled(seconds);
+    }
+    if (response.status >= 500) {
+      diagnostics.record("failures");
+      throw new PortalError("РИСОбраз временно недоступен. Повторите позже.", 502);
     }
     this.#rememberCookies(response.headers);
     let data = null;
@@ -249,10 +262,12 @@ export class PortalClient {
       try {
         data = JSON.parse(raw);
       } catch {
+        diagnostics.record("invalid");
         throw new PortalError("Портал вернул неожиданный ответ. Проверьте способ входа или срок сессии.");
       }
     }
 
+    diagnostics.record("responses");
     if (!response.ok) {
       const redirectedToLogin = response.status >= 300 && response.status < 400;
       const unauthenticated = response.status === 401 || redirectedToLogin;

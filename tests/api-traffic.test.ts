@@ -4,6 +4,35 @@ import { RequestBudget, RequestQueue, retrySeconds } from "../api/traffic.mjs";
 import { PortalClient, PortalError } from "../api/portal-client.mjs";
 import { confirmedWrite } from "../api/confirmed-write.mjs";
 
+test("Всплеск из 80 чтений в 20 сеансах не смешивает данные и не блокирует следующие запросы",async t=>{
+  const gate = Promise.withResolvers<void>();
+  let active = 0, peak = 0;
+  t.mock.method(globalThis,"fetch",async (url:URL, init:RequestInit)=>{
+    if(url.pathname.endsWith("/login")) {
+      const {login} = JSON.parse(String(init.body));
+      return Response.json({}, {headers:{"set-cookie":"UID="+login}});
+    }
+    peak = Math.max(peak,++active);
+    try {
+      await gate.promise;
+      return Response.json({owner:new Headers(init.headers).get("cookie")});
+    } finally {active--;}
+  });
+  const clients = Array.from({length:20},()=>new PortalClient());
+  await Promise.all(clients.map((client,id)=>client.login("test"+id,"fixture")));
+  const all = Promise.allSettled(clients.flatMap(client=>
+    Array.from({length:4},(_,i)=>client.getSubjectJournal(1,i+1))));
+  gate.resolve();
+  const results = await all;
+  assert.equal(peak,24);
+  assert.equal(results.filter(r=>r.status==="rejected").length,8);
+  for (const [index,result] of results.entries()) {
+    if (result.status==="rejected") assert.equal(result.reason.status,429);
+    else assert.equal(result.value.owner,"UID=test"+Math.floor(index/4));
+  }
+  assert.equal((await clients[19].getSubjectJournal(1,1)).owner,"UID=test19");
+});
+
 test("Окна ограничений аккаунта и всего сервера обновляются независимо",()=>{
   const budget = new RequestBudget({reads:1,totalReads:2,windowMs:5000});
   assert.equal(budget.retryAfter("a",false,0),0);

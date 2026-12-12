@@ -3,7 +3,8 @@ import { publicAsset } from "./public-assets.mjs";
 import { createServer } from "node:http";
 import { isIP } from "node:net";
 import { RequestBudget } from "./traffic.mjs";
-import { PortalClient, PortalError, assertWritesEnabled } from "./portal-client.mjs";
+import { PortalClient, PortalError, assertWritesEnabled, writesEnabled } from "./portal-client.mjs";
+import { diagnostics } from "./diagnostics.mjs";
 import { saveGrade } from "./save-grade.mjs";
 import { issueTopic } from "./issue-topic.mjs";
 import { addTask } from "./add-task.mjs";
@@ -211,7 +212,21 @@ async function handleApi(request, response, url) {
   const { pathname } = url;
 
   if (pathname === "/api/health" && request.method === "GET") {
-    sendJson(response, 200, { ok: true, mode: "local" });
+    sendJson(response, 200, { ok: true, mode: publicUrl ? "public" : "local" });
+    return;
+  }
+
+  if (pathname === "/api/diagnostics" && request.method === "GET") {
+    const proxied = Object.keys(request.headers).some(key =>
+      key.startsWith("x-forwarded-") || key === "forwarded" || key === "x-real-ip");
+    if (isPublicRequest(request) || proxied || request.headers["x-ris-check"] !== "1" || request.headers.origin) {
+      return sendJson(response, 404, { error: "Страница не найдена." });
+    }
+    sendJson(response, 200, {
+      uptimeSeconds: Math.floor(process.uptime()),
+      writesEnabled: await writesEnabled(),
+      lastFiveMinutes: diagnostics.snapshot(),
+    });
     return;
   }
 
