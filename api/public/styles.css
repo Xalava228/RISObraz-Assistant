@@ -94,6 +94,36 @@ button:disabled { cursor: not-allowed; opacity: .56; }
   padding-top: max(10px, env(safe-area-inset-top));
   background: var(--surface); border-bottom: 1px solid var(--line);
 }
+/* Keep the fold in the clear space between navigation and theme controls. */
+@media (forced-colors: none) and (prefers-contrast: no-preference) {
+  .sidebar:has(#workspace-nav:not([hidden]))::before {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    z-index: -1;
+    inset: 320px 0 64px;
+    background: url("/sidebar.webp") center / 100% 100% no-repeat;
+    opacity: .46;
+  }
+  [data-theme="light"] .sidebar:has(#workspace-nav:not([hidden]))::before {
+    filter: invert(1) hue-rotate(180deg);
+    opacity: .29;
+    mask-image: linear-gradient(transparent, black 24% 72%, transparent);
+  }
+  @media (max-width: 759px) {
+    .sidebar:has(#workspace-nav:not([hidden])) {
+      position: relative;
+      isolation: isolate;
+    }
+    :root[data-theme] .sidebar:has(#workspace-nav:not([hidden]))::before {
+      inset: 0;
+      background-size: 100% 370%;
+      background-position: center 42%;
+      mask-image: linear-gradient(90deg, transparent 12%, black 55%, transparent 98%);
+      opacity: .22;
+    }
+  }
+}
 .brand { display: flex; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; font-size: 19px; font-weight: 750; letter-spacing: -.03em; }
 #workspace-nav {
   position: fixed; inset: auto 0 0; z-index: 5; display: grid;

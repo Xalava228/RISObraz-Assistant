@@ -19,7 +19,8 @@ function revision() {
 
 const digest = createHash("sha256");
 function include(name, body) {
-  digest.update(name).update("\0").update(body.toString("utf8").replaceAll("\r\n", "\n")).update("\0");
+  const bytes = name.endsWith(".webp") ? body : body.toString("utf8").replaceAll("\r\n", "\n");
+  digest.update(name).update("\0").update(bytes).update("\0");
 }
 for (const asset of assetEntries()) include(asset.name, asset.body);
 for (const file of ["server", "portal-client", "public-assets", "release", "diagnostics", "traffic",

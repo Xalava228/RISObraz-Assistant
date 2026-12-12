@@ -1,17 +1,18 @@
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 
-const mime = {".html":"text/html", ".css":"text/css", ".js":"text/javascript", ".svg":"image/svg+xml"};
+const mime = {".html":"text/html", ".css":"text/css", ".js":"text/javascript", ".svg":"image/svg+xml", ".webp":"image/webp"};
 const files = new Set([
   "index.html", "styles.css", "app.js", "session.js", "ktp-slots.js", "theme.js",
   "calendar.js", "schedule.js", "timetable.js", "ui.js",
-  "brand.svg", "brand-light.svg", "brand-icon.svg", "ui-icons.svg",
+  "brand.svg", "brand-light.svg", "brand-icon.svg", "ui-icons.svg", "sidebar.webp",
 ]);
 
 // Read the allowlist once so an edit on disk cannot mix two releases in one process.
 const assets = new Map(await Promise.all([...files].map(async name => {
   const body = await readFile(new URL("./public/" + name, import.meta.url));
-  const type = mime[extname(name)] + "; charset=utf-8";
+  const media = mime[extname(name)];
+  const type = media.startsWith("text/") ? media + "; charset=utf-8" : media;
   return [name, { name, type, body }];
 })));
 
