@@ -3,6 +3,15 @@ import assert from "node:assert/strict";
 import { Diagnostics, diagnostics } from "../api/diagnostics.mjs";
 import { PortalClient } from "../api/portal-client.mjs";
 import { confirmedWrite } from "../api/confirmed-write.mjs";
+import { matchingRevision } from "../api/release.mjs";
+
+test("Номер коммита из сборки принимается только для совпадающих файлов",()=>{
+  const stamp = {build:"acbd001122334455",release:"abcd123"};
+  assert.equal(matchingRevision(stamp,stamp.build),"abcd123");
+  assert.equal(matchingRevision(stamp,"0102030405060708"),null);
+  assert.equal(matchingRevision({...stamp,release:"invalid"},stamp.build),null);
+  assert.equal(matchingRevision(null,stamp.build),null);
+});
 
 test("Счётчики ограничены пятью минутами, список полей фиксирован", () => {
   const d = new Diagnostics();

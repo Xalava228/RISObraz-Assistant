@@ -28,4 +28,21 @@ for (const file of ["server", "portal-client", "public-assets", "release", "diag
 }
 
 export const build = digest.digest("hex").slice(0, 16);
-export const release = revision() ?? build.slice(0, 8);
+
+// Task Scheduler may start Node with no Git in PATH. Only accept metadata
+// produced for the exact files loaded by this process.
+export function matchingRevision(stamp, fingerprint) {
+  return stamp?.build === fingerprint && typeof stamp.release === "string" &&
+    /^[a-f0-9]{7}$/.test(stamp.release) ? stamp.release : null;
+}
+
+async function preparedRevision() {
+  try {
+    const stamp = await readFile(new URL("../output/web-release.json", import.meta.url), "utf8");
+    return matchingRevision(JSON.parse(stamp), build);
+  } catch {
+    return null;
+  }
+}
+
+export const release = revision() ?? await preparedRevision() ?? build.slice(0, 8);
