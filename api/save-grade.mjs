@@ -37,16 +37,17 @@ export async function saveGrade(client, input, {includeJournal = false} = {}) {
     };
     const before = await read();
     if (!equal(before, expected) || (before !== null && before.marks != null && !record(before.marks))) throw conflict();
+    const confirmed = () => includeJournal ? {verified:true, journal} : {verified:true};
     const payload = { marks: structuredClone(before?.marks ?? {}), absenceType: before?.absenceType ?? null, absenceReason: before?.absenceReason ?? null };
     if (attendance) {
       payload.absenceType = value;
       payload.absenceReason = value ? input.reason.trim() || null : null;
-      if (equal(payload,before)) return {verified:true};
+      if ((before?.absenceType ?? null) === value && (before?.absenceReason || null) === payload.absenceReason) return confirmed();
     } else {
-    const old = payload.marks[task];
-    if (old != null && !record(old)) throw conflict();
-    if (old?.value === value) return {verified:true};
-    payload.marks[task] = {...(old || {isRequired:false}), value};
+      const old = payload.marks[task];
+      if (old != null && !record(old)) throw conflict();
+      if (old?.value === value) return confirmed();
+      payload.marks[task] = {...(old || {isRequired:false}), value};
     }
     return await confirmedWrite(
       () => client.setStudentMarks(entry, subject, lesson, student, payload),
@@ -54,9 +55,11 @@ export async function saveGrade(client, input, {includeJournal = false} = {}) {
         const after = await read();
         // Compare journal values; RIS may omit null fields or attach metadata.
         const ok = attendance
-          ? (after?.absenceType ?? null) === value && (after?.absenceReason || null) === payload.absenceReason
-          : after?.marks?.[task]?.value === value;
-        return ok && (includeJournal ? {verified:true, journal} : {verified:true});
+          ? (after?.absenceType ?? null) === value && (after?.absenceReason || null) === payload.absenceReason &&
+            Object.entries(payload.marks).every(([id, mark]) => (mark?.value ?? null) === (after?.marks?.[id]?.value ?? null))
+          : after?.marks?.[task]?.value === value &&
+            (after?.absenceType ?? null) === payload.absenceType && (after?.absenceReason || null) === (payload.absenceReason || null);
+        return ok && confirmed();
       },
       "Сохранение не подтверждено. Перечитайте журнал перед повтором."
     );

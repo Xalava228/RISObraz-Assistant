@@ -78,6 +78,35 @@ test("Посещаемость сохраняется отдельно от оц
   assert.equal(f.lesson.markSets[5].absenceType,"SickLeave");
   assert.deepEqual(f.lesson.markSets[5].marks,f.body.expected.marks);
 });
+test("Пропуск требует отдельных прав, повторная отметка возвращает журнал без записи",async()=>{
+  const f = fixture();
+  const input = {...f.body, kind:"attendance", value:"IsLate", reason:"Отмечено"};
+  await assert.rejects(saveGrade(f.client, input), {status:403});
+  Object.assign(f.permission, {isAttendanceEditable:true});
+  const result = await saveGrade(f.client, input, {includeJournal:true});
+  assert.deepEqual(result, {verified:true, journal:await f.client.getSubjectJournal()});
+  await assert.rejects(saveGrade(f.client, {...input, value:"НБ"}), {status:400});
+  await assert.rejects(saveGrade(f.client, {...input, expected:null}), {status:409});
+  assert.equal(f.writes(),0);
+});
+test("При потере соседней оценки посещаемость не подтверждается и не отправляется повторно",async()=>{
+  const f = fixture();
+  Object.assign(f.permission, {isAttendanceEditable:true});
+  const write = f.client.setStudentMarks;
+  f.client.setStudentMarks = async (...args) => {
+    await write(...args);
+    f.lesson.markSets[5].marks[21].value = "Two";
+  };
+  await assert.rejects(saveGrade(f.client, {...f.body, kind:"attendance", value:"SickLeave", reason:""}), {status:502});
+  assert.equal(f.writes(),1);
+});
+test("Снятие пропуска убирает комментарий, оценки и обязательность остаются",async()=>{
+  const f = fixture();
+  Object.assign(f.permission, {isAttendanceEditable:true});
+  await saveGrade(f.client, {...f.body, kind:"attendance", value:null, reason:"Отмечено"});
+  assert.deepEqual(f.lesson.markSets[5], {absenceType:null, absenceReason:null, marks:f.body.expected.marks});
+  assert.equal(f.writes(),1);
+});
 test("Задание добавляется только на пустое занятие",async()=>{
   const f=fixture();f.lesson.tasks=[];
   const client={...f.client,addLessonTask:async()=>{const t={id:99,topic:"Работа"};f.lesson.tasks.push(t);return t;}};

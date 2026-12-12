@@ -694,6 +694,16 @@ details[open] > summary .disclosure { transform:rotate(180deg); }
 .quick-error { background: var(--red-bg); }
 .quick-error :is(span, strong) { color: var(--red); }
 .grade-shortcut { color: var(--accent); font-size: .9rem; }
+.attendance-picker { width: min(440px, calc(100% - 24px)); }
+.attendance-picker h2:focus { outline: none; }
+.attendance-choice {
+  display: grid; grid-template-columns: 2.5rem 1fr auto; gap: 12px; align-items: center;
+  width: 100%; min-height: 52px; margin-block: 6px; padding: 8px 12px;
+  border: 1px solid var(--line); border-radius: 9px;
+  color: var(--ink); background: var(--surface); text-align: left;
+}
+.attendance-choice:hover { background: var(--selected); }
+.attendance-choice kbd { color: var(--muted); font: inherit; }
 .gradebook-table .edit-mark[aria-busy="true"] { opacity: .65; cursor: progress; }
 .gradebook-table .edit-mark.direct-target,
 .gradebook-table .edit-mark.quick-selected {
@@ -707,6 +717,10 @@ details[open] > summary .disclosure { transform:rotate(180deg); }
 @container (max-width: 400px) {
   .quick-bar { padding: 9px; gap: 7px; }
   .quick-pad { display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; }
+  .quick-pad:has(.absence-badge:not([hidden])) { grid-template-columns: repeat(5, 1fr); }
+  .quick-pad .absence-badge { padding: 0; }
+  .quick-pad.attendance-only { display: flex; }
+  .quick-pad.attendance-only button { flex: 1; }
   .quick-pad .quiet-button { grid-column: 1/-1; }
   .gradebook-table .edit-mark.quick-selected { scroll-margin-block-start: 210px; }
 }

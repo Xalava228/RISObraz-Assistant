@@ -1,4 +1,5 @@
 import { createSchedule } from "./schedule.js";
+import { absenceClass, absenceLabel, attendanceOptions, isAttendanceKey, pickAttendance, plainKey } from "./attendance.js";
 import { create, displayName, icon, normalizeName, unwrapArray } from "./ui.js";
 import { formatWeekCaption, isoWeek, toIsoDate, weekRange } from "./calendar.js";
 import { activate, api, logout } from "./session.js";
@@ -126,7 +127,7 @@ async function openGroup(group) {
       const details = [subject._term?.termType, subject._term?.termNumber ? `период ${subject._term.termNumber}` : ""]
         .filter(Boolean)
         .join(" · ");
-      text.append(create("span", "item-meta", details || (subject.editable === false ? "Просмотр" : "Журнал предмета")));
+      text.append(create("span", "item-meta", details || (subject.editable === false && !subject.isAttendanceEditable ? "Просмотр" : "Журнал предмета")));
       button.append(text);
       button.append(icon("right", "chevron"));
       button.addEventListener("click", () => openSubject(subject._entryId, subject, group));
@@ -166,11 +167,12 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
     if (version !== journalVersion) return;
     content.replaceChildren();
     const editable = subject.editable === true;
+    const attendance = subject.isAttendanceEditable === true;
     const permissions = journalPanel.querySelector(".read-only-badge");
     permissions.hidden = false;
-    permissions.textContent = editable ? "Оценки" : subject.isAttendanceEditable ? "Посещаемость" : "Просмотр";
+    permissions.textContent = editable ? "Оценки" : attendance ? "Посещаемость" : "Просмотр";
     const journalTools = create("div", "journal-tools");
-    journalTools.append(create("p", "read-only-note", editable ? directTip : subject.isAttendanceEditable ? "Откройте ячейку, чтобы отметить посещаемость." : "Предмет открыт для просмотра."));
+    journalTools.append(create("p", "read-only-note", directTip(editable, attendance)));
     content.append(journalTools);
     const model = data?.gradebook || data?.data?.gradebook || data?.data || data;
     if (!Array.isArray(model?.students) || !Array.isArray(model?.lessons)) {
@@ -178,14 +180,15 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
     }
     const recorded = recordedLessons(model);
     content.prepend(journalHoursSummary(recorded, subject), lessonStatistics(recorded, statisticsOptions));
-    const attendance = subject.isAttendanceEditable === true;
     const ids = editable && model?.workingProgram?.isApproved === true &&
       [groupId, Number(entryId), Number(subjectId)].every((value) => Number.isSafeInteger(value) && value > 0)
       ? {group: groupId, entry: Number(entryId), subject: Number(subjectId)}
       : null;
     const address = {group: groupId, entry: Number(entryId), subject: Number(subjectId)};
     const context = {
-      pairDate, drag: null, ids, model, address, editable, tools: journalTools,
+      pairDate, drag: null, ids, model, address, editable, attendance, tools: journalTools,
+      editAttendance: (student, lesson) => gradeDialog(student, lesson, {...address, editable, attendance},
+        journal => context.refresh(null, journal), null, true),
       current: () => version === journalVersion && !journalPanel.hidden,
       refresh: (id, journal, resume) => openSubject(entryId, subject, group, true, pairDate, id, journal, resume),
     };
@@ -193,7 +196,7 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
       if (version !== journalVersion) return;
       gradeDialog(student, lesson, {
         ...address, editable, attendance,
-      }, journal => context.refresh(null, journal), table.quick?.directGrade);
+      }, journal => context.refresh(null, journal), table.quick);
     } : undefined, context, position, savedId);
     activeGradebook = table;
     renderIssueAction(model, ids, context.refresh, pairDate);
@@ -291,18 +294,11 @@ function gradeClass(value) {
   return "grade-other";
 }
 
-function absenceLabel(value) {
-  const text = String(value ?? "").toLowerCase().replace(/[\s_-]/g, "");
-  if (text.includes("sickleave") || text.includes("sick")) return "Б";
-  if (text.includes("islate") || text === "late") return "О";
-  if (text === "нп" || text.includes("unexcused") || text.includes("notvalid") || text.includes("withoutreason")) return "НП";
-  if (text.includes("validreason") || text.includes("excused")) return "УП";
-  if (text.includes("absent") || text === "нб") return "НБ";
-  return String(value ?? "Отсутствие");
-}
-
-function absenceClass(value) {
-  return absenceLabel(value) === "НП" ? "absence-badge absence-unexcused" : "absence-badge";
+function emptyForAttendance(student, lesson) {
+  if (!canEditCell(student, lesson)) return false;
+  const set = lesson.markSets?.[student.id];
+  return !set?.absenceType && !set?.absenceReason &&
+    !Object.values(set?.marks ?? {}).some(mark => mark?.value != null && mark.value !== "");
 }
 
 function canEditCell(student, lesson) {
@@ -328,20 +324,50 @@ function taskTitle(task) {
   return task?.topic || task?.name || task?.title || "";
 }
 
-async function verifiedMark(payload) {
-  const result = await api("/api/gradebook/grade?journal=1", {method: "PUT", body: JSON.stringify(payload)});
-  if (result.verified !== true) throw Error("Сохранение не подтверждено.");
-  return result.journal;
+function describeCell(set) {
+  const marks = Object.values(set?.marks ?? {}).map(item => markLabel(item?.value)).filter(Boolean);
+  if (set?.absenceType) marks.unshift(absenceLabel(set.absenceType));
+  return marks.join(", ") || "пусто";
 }
 
-const directTip = "Наведите на ячейку и нажмите 2–5 для записи. Клик откроет редактор.";
+// Resolve a stale cell by reading the same lesson ID, never by repeating the PUT.
+async function describeConflict(input) {
+  const data = await api(`/api/gradebook/entries/${input.entry}/subjects/${input.subject}`);
+  const journal = data?.gradebook || data?.data?.gradebook || data?.data || data;
+  const matches = journal.lessons.filter(item => item.id === input.lesson && day(item) === input.date);
+  if (matches.length !== 1 || !journal.students.some(item => item.id === input.student)) return "";
+  const current = matches[0].markSets?.[input.student];
+  const choice = input.kind === "attendance" ? absenceLabel(input.value || "Был") : markLabel(input.value);
+  const reasonChanged = (current?.absenceReason ?? "") !== (input.expected?.absenceReason ?? "");
+  return "В таблице было " + describeCell(input.expected) + ". Вы выбрали " + choice +
+    ". Сейчас в журнале " + describeCell(current) + "." + (reasonChanged ? " Изменился комментарий к посещаемости." : "");
+}
+
+async function verifiedMark(payload) {
+  try {
+    const result = await api("/api/gradebook/grade?journal=1", {method: "PUT", body: JSON.stringify(payload)});
+    if (result.verified !== true) throw Error("Сохранение не подтверждено.");
+    return result.journal;
+  } catch (error) {
+    if (error.status === 409) {
+      const details = await describeConflict(payload).catch(() => "");
+      if (details) error.message += " " + details;
+    }
+    throw error;
+  }
+}
+
+function directTip(editable, attendance) {
+  if (!editable && !attendance) return "Предмет открыт для просмотра.";
+  const keys = [editable && "2–5 — оценка", attendance && "Н или N — посещаемость"].filter(Boolean);
+  return "Наведите на ячейку. " + keys.join(", ") + ". Клик откроет редактор.";
+}
 function editableField(element) {
   return element.isContentEditable || element.matches("input, textarea, select, [role=textbox]");
 }
 
 function isGradeKey(event) {
-  return /^[2-5]$/.test(event.key) && !event.repeat && !event.isComposing &&
-    !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
+  return /^[2-5]$/.test(event.key) && plainKey(event);
 }
 
 // Direct corrections are limited to one unambiguous numeric mark, never attendance.
@@ -356,7 +382,7 @@ function directTask(student, lesson) {
 
 function quickEntry({tools, wrapper, table, students, lessons, labels, locate, context}) {
   const toggle = create("button", "secondary-button quick-toggle");
-  const caption = create("span", "", "Панель оценок");
+  const caption = create("span", "", "Быстрый ввод");
   toggle.append(icon("keyboard"), caption);
   toggle.setAttribute("aria-pressed", "false");
   tools.prepend(toggle);
@@ -377,6 +403,14 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
     key.onclick = () => submit(value);
     pad.append(key);
   }
+  const gradeButtons = Array.from(pad.children);
+  const absence = create("button", "absence-badge", "НБ");
+  absence.title = "Отметить посещаемость (Н или N)";
+  absence.setAttribute("aria-haspopup", "dialog");
+  absence.onclick = () => {
+    if (selected) directAttendance(selected.student, selected.lesson, selected.task);
+  };
+  if (context.attendance) pad.append(absence);
   const skip = create("button", "quiet-button", "Пропустить");
   skip.onclick = () => move(1);
   pad.append(skip);
@@ -419,7 +453,8 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
       if (event.key === "Escape" && cells.has(event.target)) event.target.blur();
       return;
     }
-    if (!isGradeKey(event) || editableField(event.target)) return;
+    const attendanceKey = context.attendance && isAttendanceKey(event);
+    if ((!attendanceKey && !(context.editable && isGradeKey(event))) || editableField(event.target)) return;
     const hovered = pointed?.button;
     if (hovered && !hovered.contains(document.elementFromPoint(pointed.x, pointed.y))) {
       forgetPointer();
@@ -434,6 +469,10 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
     }
     event.preventDefault();
     const {student, lesson} = cell;
+    if (attendanceKey) {
+      directAttendance(student, lesson);
+      return;
+    }
     if (!directTask(student, lesson)) {
       button.click();
       return;
@@ -443,7 +482,7 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
 
   function directGrade(student, lesson, digit) {
     const task = directTask(student, lesson);
-    if (!task || busy || !context.current()) return;
+    if (!context.editable || !task || busy || !context.current()) return;
     const current = lesson.markSets?.[student.id]?.marks?.[task.id]?.value;
     if (gradeClass(current) === gradeClass(grades.get(digit))) {
       showToast("Уже стоит " + digit + " · " + displayName(student));
@@ -455,20 +494,39 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
     submit(grades.get(digit));
   }
 
-  function clear(message = "Выберите пустую ячейку с заданием") {
+  function directAttendance(student, lesson, task = null) {
+    if (!context.attendance || busy || !context.current() || !canEditCell(student, lesson)) return;
+    forgetPointer();
+    const edit = () => context.editAttendance(student, lesson);
+    if (!emptyForAttendance(student, lesson)) {
+      edit();
+      return;
+    }
+    const label = labels[lessons.indexOf(lesson)];
+    pickAttendance(student, label, value => {
+      if (busy || !context.current()) return;
+      clear();
+      selected = {student, lesson, task};
+      highlight();
+      submit(value, "attendance");
+    }, edit);
+  }
+
+  function clear(message = "Выберите пустую ячейку") {
     forgetPointer();
     selected = null;
     table.querySelector(".quick-selected")?.classList.remove("quick-selected");
     chooser.hidden = pad.hidden = true;
     name.textContent = message;
-    hint.textContent = "2–5 сразу сохраняют оценку на портале. Esc завершает ввод.";
+    hint.textContent = [context.editable && "2–5 — оценка", context.attendance && "НБ — посещаемость",
+      "Esc — выход"].filter(Boolean).join(" · ");
   }
   function enable(active) {
     toggle.setAttribute("aria-pressed", String(active));
-    caption.textContent = active ? "Завершить ввод" : "Панель оценок";
+    caption.textContent = active ? "Завершить ввод" : "Быстрый ввод";
     tools.querySelector(".read-only-note").textContent = active
-      ? "Стрелки вверх и вниз пропускают ячейку. Esc завершает ввод."
-      : directTip;
+      ? (context.attendance ? "Н или N — посещаемость. " : "") + "Стрелки вверх и вниз — переход без записи. Esc — выход."
+      : directTip(context.editable, context.attendance);
     bar.hidden = !active;
     clear();
   }
@@ -488,21 +546,30 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
     clear();
     selected = {student, lesson, task};
     name.textContent = displayName(student) + " · " + labels[lessons.indexOf(lesson)];
+    const allowAttendance = context.attendance && emptyForAttendance(student, lesson);
+    absence.hidden = !allowAttendance;
+    pad.classList.toggle("attendance-only", !task);
+    for (const button of gradeButtons) button.hidden = !task;
+    pad.hidden = !task && !allowAttendance;
     if (!task) {
-      hint.textContent = "На занятии несколько заданий. Выберите нужное.";
+      if (!context.editable || !lesson.tasks?.length) {
+        hint.textContent = "НБ — отметить посещаемость";
+        highlight();
+        return;
+      }
+      hint.textContent = allowAttendance ? "Выберите задание для оценки или нажмите НБ." : "На занятии несколько заданий. Выберите нужное.";
       chooser.replaceChildren(new Option("Выберите задание", ""));
       for (const item of ungradedTasks(student, lesson)) {
         chooser.append(new Option(taskTitle(item) || "Задание №" + item.id, String(item.id)));
       }
       chooser.hidden = false;
       highlight();
-      chooser.focus();
+      if (!allowAttendance) chooser.focus();
       return;
     }
     const title = taskTitle(task);
     const assignment = normalizeName(title) === "не предусмотрено" ? "Оценка за занятие" : title;
     hint.textContent = (assignment || "Задание №" + task.id) + " · 2–5 сразу сохраняют оценку";
-    pad.hidden = false;
     highlight();
   }
   chooser.onchange = () => {
@@ -512,26 +579,30 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
     if (task) select(student, lesson, task);
   };
 
-  function move(step) {
-    if (!selected?.task || busy) return;
+  function move(step, attendance = !selected?.task) {
+    if (!selected || busy) return;
     const {student, lesson, task} = selected;
     for (let i = students.indexOf(student) + step; i >= 0 && i < students.length; i += step) {
-      if (ungradedTasks(students[i], lesson).includes(task)) {
-        select(students[i], lesson, task);
+      if (attendance ? context.attendance && emptyForAttendance(students[i], lesson)
+        : ungradedTasks(students[i], lesson).includes(task)) {
+        const nextTask = task || (context.editable && lesson.tasks?.length === 1 ? lesson.tasks[0] : null);
+        select(students[i], lesson, nextTask);
         return;
       }
     }
     if (step < 0) return;
-    clear("До конца списка больше нет пустых ячеек для этого задания.");
+    clear("До конца списка больше нет пустых ячеек.");
     toggle.focus({preventScroll: true});
   }
 
-  async function submit(value) {
-    if (busy || !selected?.task || !context.current()) return;
+  async function submit(value, kind = "grade") {
+    if (busy || !selected || !context.current()) return;
     const direct = bar.hidden;
     const {student, lesson, task} = selected;
+    const attendance = kind === "attendance";
+    if (attendance ? !context.attendance || !emptyForAttendance(student, lesson) : !context.editable || !task) return;
     busy = true;
-    hint.textContent = "Сохраняем " + markLabel(value) + " и сверяем с журналом…";
+    hint.textContent = "Сохраняем " + (attendance ? absenceLabel(value) : markLabel(value)) + " и сверяем с журналом…";
     if (direct) {
       table.querySelector(".quick-selected")?.setAttribute("aria-busy", "true");
       showToast(hint.textContent);
@@ -539,20 +610,21 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
     journalPanel.inert = true;
     try {
       const journal = await verifiedMark({
-        ...context.address, kind: "grade", lesson: lesson.id, date: day(lesson),
-        student: student.id, task: task.id, title: taskTitle(task), value,
+        ...context.address, kind, lesson: lesson.id, date: day(lesson),
+        student: student.id, value, ...(attendance ? {reason: ""} : {task: task.id, title: taskTitle(task)}),
         expected: lesson.markSets?.[student.id] ?? null,
       });
       if (!context.current()) return;
       journalPanel.inert = false;
       await context.refresh(null, journal, {
-        student: student.id, lesson: lesson.id, date: day(lesson), task: task.id, title: taskTitle(task), value, direct,
+        student: student.id, lesson: lesson.id, date: day(lesson), task: task?.id, title: taskTitle(task), value, direct, kind,
       });
     } catch (error) {
       if (!context.current()) return;
       bar.hidden = false;
       clear("Проверьте запись у студента " + displayName(student) + " за " + labels[lessons.indexOf(lesson)]);
-      hint.textContent = error.message + " Обновите журнал перед повтором.";
+      hint.textContent = error.message + (error.status === 409 ? "" : " Обновите журнал перед повтором.");
+      toast.classList.remove("visible");
       const reload = create("button", "secondary-button", "Перечитать журнал");
       reload.onclick = () => refreshJournal.click();
       bar.append(reload);
@@ -576,8 +648,11 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
       toggle.focus();
       return;
     }
-    if (!selected?.task || !event.target.closest(".quick-selected, .quick-pad")) return;
-    if (!bar.hidden && grades.has(event.key)) {
+    if (!selected || !event.target.closest(".quick-selected, .quick-pad") || document.querySelector("dialog[open]")) return;
+    if (!bar.hidden && context.attendance && isAttendanceKey(event)) {
+      event.preventDefault();
+      directAttendance(selected.student, selected.lesson, selected.task);
+    } else if (!bar.hidden && selected.task && grades.has(event.key)) {
       event.preventDefault();
       if (!event.repeat) submit(grades.get(event.key));
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -591,32 +666,36 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
     const student = students.find(s => s.id === saved.student);
     const lesson = lessons.find(l => l.id === saved.lesson && day(l) === saved.date);
     const task = lesson?.tasks?.find(t => t.id === saved.task && taskTitle(t) === saved.title);
-    if (!student || !task || lesson.markSets?.[student.id]?.marks?.[task.id]?.value !== saved.value) {
-      bar.hidden = false;
+    const attendance = saved.kind === "attendance";
+    const set = lesson?.markSets?.[student?.id];
+    const confirmed = attendance ? set?.absenceType === saved.value : task && set?.marks?.[task.id]?.value === saved.value;
+    if (!student || !lesson || !confirmed) {
+      enable(true);
       clear("Проверьте обновлённый журнал перед продолжением.");
       return;
     }
     selected = {student, lesson, task};
-    move(1);
-    showToast(displayName(student) + " · оценка " + markLabel(saved.value) + " сохранена");
+    move(1, attendance);
+    const label = attendance ? "отметка " + absenceLabel(saved.value) : "оценка " + markLabel(saved.value);
+    showToast(displayName(student) + " · " + label + " сохранена");
   }
 
   return {
-    clear, highlight, resume, bind, directKey, directGrade, forgetPointer,
+    clear, highlight, resume, bind, directKey, directGrade, directAttendance, forgetPointer,
     pick(student, lesson) {
       if (bar.hidden) { clear(); return false; }
-      const tasks = ungradedTasks(student, lesson);
-      if (!tasks.length) {
+      const tasks = context.editable ? ungradedTasks(student, lesson) : [];
+      if (!tasks.length && !(context.attendance && emptyForAttendance(student, lesson))) {
         clear();
         return false;
       }
-      select(student, lesson, lesson.tasks.length === 1 ? tasks[0] : null);
+      select(student, lesson, lesson.tasks?.length === 1 ? tasks[0] : null);
       return true;
     },
   };
 }
 
-function gradeDialog(student, lesson, ids, refresh, directGrade) {
+function gradeDialog(student, lesson, ids, refresh, quick, startAttendance = false) {
   const dialog = create("dialog", "grade-dialog");
   dialog.setAttribute("aria-label", "Оценка за задание");
   const date = String(lesson.date).slice(0,10);
@@ -632,6 +711,7 @@ function gradeDialog(student, lesson, ids, refresh, directGrade) {
     chooser.append(new Option(isGeneral ? "Оценка за занятие" : title, String(task.id)));
   }
   if (ids.attendance) chooser.append(new Option("Посещаемость", "attendance"));
+  if (ids.attendance && (startAttendance || set?.absenceType)) chooser.value = "attendance";
   const reason = create("input");
   reason.setAttribute("aria-label","Причина отсутствия");
   reason.placeholder = "Причина (необязательно)"; reason.maxLength = 500;
@@ -656,7 +736,8 @@ function gradeDialog(student, lesson, ids, refresh, directGrade) {
       chooser.value ? "Выберите оценку за указанное задание." : "";
     guidance.hidden = !guidance.textContent;
     if (att) {
-      for (const [v,label] of [["","Был"],["IsAbsentByNotValidReason","НП · без уважительной причины"],["IsAbsentByValidReason","УП · уважительная причина"],["SickLeave","Б · болел"],["IsLate","О · опоздал"]]) rating.append(new Option(label,v));
+      rating.append(new Option("Был", ""));
+      for (const {code, label, value} of attendanceOptions) rating.append(new Option(code + " · " + label, value));
       rating.value = set?.absenceType || "";
       reason.value = set?.absenceReason || "";
     } else {
@@ -683,7 +764,7 @@ function gradeDialog(student, lesson, ids, refresh, directGrade) {
   save.onclick = async () => {
     if (busy || save.disabled) return;
     busy = true;
-    save.disabled = cancel.disabled = chooser.disabled = rating.disabled = true;
+    dialog.querySelectorAll("button,input,select").forEach(el => { el.disabled = true; });
     const task = tasks.find(t => String(t.id) === chooser.value);
     status.textContent = "Сохраняем и сверяем с журналом…";
     try {
@@ -732,15 +813,21 @@ function gradeDialog(student, lesson, ids, refresh, directGrade) {
     a.target = "_blank"; a.rel = "noopener noreferrer";
     dialog.append(create("p","","Для оценки нужно задание. Посещаемость можно отметить отдельно."),a);
   }
-  if (directGrade && directTask(student, lesson)) {
-    const shortcut = create("p", "grade-shortcut", "Нажмите 2–5, чтобы сразу сохранить оценку.");
+  const canGrade = quick && ids.editable && directTask(student, lesson);
+  const canAttend = quick && ids.attendance && emptyForAttendance(student, lesson);
+  if (canGrade || canAttend) {
+    const shortcuts = [canGrade && "2–5 — сразу поставить оценку", canAttend && "Н или N — посещаемость"];
+    const shortcut = create("p", "grade-shortcut", shortcuts.filter(Boolean).join(" · "));
     shortcut.tabIndex = -1;
     shortcut.autofocus = true;
     shortcut.onkeydown = event => {
-      if (busy || !isGradeKey(event)) return;
+      if (busy) return;
+      const attendance = canAttend && isAttendanceKey(event);
+      if (!attendance && !(canGrade && isGradeKey(event))) return;
       event.preventDefault();
       dialog.close();
-      directGrade(student, lesson, event.key);
+      if (attendance) quick.directAttendance(student, lesson);
+      else quick.directGrade(student, lesson, event.key);
     };
     shortcut.onblur = () => {
       // Keep the dialog still while the pointer is pressing a form control.
@@ -954,7 +1041,7 @@ function renderGradebookTable(model, edit, context, position, savedId) {
   });
   controls.append(datePager.group, studentPager.group);
   wrapper.append(controls, table);
-  const quick = context.editable ? quickEntry({
+  const quick = context.editable || context.attendance ? quickEntry({
     tools: context.tools, wrapper, table, students, lessons, labels, context,
     locate(student, lesson) {
       const next = students.indexOf(student);
