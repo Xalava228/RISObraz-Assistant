@@ -132,6 +132,12 @@ test("Свободная суббота показывает все пары п�
     await page.locator('a[href="#schedule"]').click();
     await expect(page.locator("#schedule .lesson-card")).toHaveCount(3);
     assert.equal(calls,1);
+    // The fixed mobile navigation must stay above the scrolled day headings.
+    await page.setViewportSize({width:320,height:700});
+    await page.evaluate(() => window.scrollTo(0,200));
+    await page.locator('#workspace-nav a[href="#home"]').click({timeout:3000});
+    await expect(page.locator("#home")).toBeVisible();
+    await expect(page.locator("#schedule")).toBeHidden();
   } finally {await browser.close()}
 }));
 
