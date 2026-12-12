@@ -1,22 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { launchExtension } from "./fixtures/extension";
 import { monday, shift, key } from "../src/model";
 test("MV3 в изолированном Chrome — демо, чтение DOM, возврат, SPA, offline и авторизация", async () => {
-  const extension = resolve("dist");
-  const ctx = await chromium.launchPersistentContext("", {
-    channel: "chromium",
-    headless: true,
-    args: [
-      "--disable-extensions-except=" + extension,
-      "--load-extension=" + extension,
-    ],
-  });
+  const { ctx, id } = await launchExtension();
   try {
-    const worker =
-      ctx.serviceWorkers()[0] || (await ctx.waitForEvent("serviceworker"));
-    const id = new URL(worker.url()).host;
     const p = await ctx.newPage();
     await p.goto("chrome-extension://" + id + "/demo.html");
     await expect(p.locator(".card")).toHaveCount(8);

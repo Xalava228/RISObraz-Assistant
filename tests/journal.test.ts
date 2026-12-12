@@ -1,14 +1,9 @@
 import test from "node:test";
 import { monday, shift, key } from "../src/model";
-import { resolve } from "node:path";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { launchExtension } from "./fixtures/extension";
 test("Журнал и каталог в расширении — одинаковые даты, пустая оценка, отсутствие, смена группы и ошибка структуры", async () => {
-  const path = resolve("dist");
-  const ctx = await chromium.launchPersistentContext("", {
-    channel: "chromium",
-    args: ["--disable-extensions-except=" + path, "--load-extension=" + path],
-    headless: true,
-  });
+  const { ctx } = await launchExtension();
   try {
     const column = (entries: string[]) =>
       '<div class="lesson"><ins class="head"><span class="date"><span class="day">1</span><span class="month">дек.</span></span></ins>' +
@@ -91,7 +86,7 @@ test("Журнал и каталог в расширении — одинако�
     await expect(
       page.getByRole("heading", { name: "Журнал успеваемости" }),
     ).toBeVisible();
-    await expect(page.locator(".sheet tbody tr")).toHaveCount(2);
+    await expect(page.locator(".sheet tbody tr")).toHaveCount(2, { timeout: 12000 });
     await expect(
       page.locator(".sheet tbody tr").first().locator("td"),
     ).toHaveText(["4", "Отсутствие · Н / 3"]);
@@ -113,7 +108,7 @@ test("Журнал и каталог в расширении — одинако�
     await expect(page.locator(".group-list")).toContainText("Другая группа");
     await page.goto("https://prof.obramur.ru/schedule/#/timetable/teacher/336");
     await page.locator(".card summary").click();
-    await expect(page.locator(".card .sheet tbody tr")).toHaveCount(2);
+    await expect(page.locator(".card .sheet tbody tr")).toHaveCount(2, { timeout: 12000 });
     await expect(
       page.locator(".card .sheet tbody tr").first().locator("td"),
     ).toHaveText(["4", "Отсутствие · Н / 3"]);

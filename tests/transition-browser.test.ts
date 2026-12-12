@@ -1,6 +1,6 @@
 import test from "node:test";
-import { resolve } from "node:path";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { launchExtension } from "./fixtures/extension";
 import { key, monday, shift } from "../src/model";
 
 const months = [
@@ -19,7 +19,6 @@ const months = [
 ];
 
 test("Пара из расписания открывает нужную дату журнала, а совпадение дат объясняется", async () => {
-  const extension = resolve("dist");
   const start = monday(new Date());
   const day = (i: number, lessons = "") =>
     '<dl class="' +
@@ -121,14 +120,7 @@ test("Пара из расписания открывает нужную дат�
       onhashchange=render;
       render();
     </script>`;
-  const ctx = await chromium.launchPersistentContext("", {
-    channel: "chromium",
-    args: [
-      "--disable-extensions-except=" + extension,
-      "--load-extension=" + extension,
-    ],
-    headless: true,
-  });
+  const { ctx } = await launchExtension();
   try {
     ctx.setDefaultTimeout(9000);
     await ctx.route("https://prof.obramur.ru/**", (route) =>

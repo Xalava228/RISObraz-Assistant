@@ -2,20 +2,13 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createRequire } from "node:module";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { launchExtension } from "./fixtures/extension";
 import { key, monday, shift } from "../src/model";
 
 test("Быстрый ввод из расписания, сверка изменений, НБ и выдача часов КТП", async () => {
-  const extension = resolve("dist"),
-    require = createRequire(import.meta.url);
-  const ctx = await chromium.launchPersistentContext("", {
-    channel: "chromium",
-    headless: true,
-    args: [
-      "--disable-extensions-except=" + extension,
-      "--load-extension=" + extension,
-    ],
-  });
+  const require = createRequire(import.meta.url);
+  const { ctx } = await launchExtension();
   try {
     ctx.setDefaultTimeout(12000);
     const start = monday(new Date()),
