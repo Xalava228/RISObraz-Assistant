@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { publicAsset } from "./public-assets.mjs";
+import { build, release } from "./release.mjs";
 import { createServer } from "node:http";
 import { isIP } from "node:net";
 import { RequestBudget } from "./traffic.mjs";
@@ -193,13 +194,14 @@ function validDate(value) {
   return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
 }
 
-async function sendStatic(response, pathname) {
-  const asset = await publicAsset(pathname);
+function sendStatic(response, pathname) {
+  const asset = publicAsset(pathname);
   if (!asset) return sendJson(response, 404, { error: "Страница не найдена." });
   response.writeHead(200, {
     "Cache-Control": "no-store",
     "Content-Security-Policy": "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self'",
     "Content-Length": asset.body.length,
+    "X-RIS-Build": build,
     "Content-Type": asset.type,
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
@@ -212,7 +214,7 @@ async function handleApi(request, response, url) {
   const { pathname } = url;
 
   if (pathname === "/api/health" && request.method === "GET") {
-    sendJson(response, 200, { ok: true, mode: publicUrl ? "public" : "local" });
+    sendJson(response, 200, { ok: true, mode: publicUrl ? "public" : "local", build, release });
     return;
   }
 
@@ -232,7 +234,7 @@ async function handleApi(request, response, url) {
 
   if (pathname === "/api/session" && request.method === "GET") {
     const session = currentSession(request);
-    sendJson(response, 200, sessionView(session));
+    sendJson(response, 200, { ...sessionView(session), release });
     return;
   }
 
@@ -351,7 +353,7 @@ const server = createServer(async (request, response) => {
       sendJson(response, 405, { error: "Метод не поддерживается." });
       return;
     }
-    await sendStatic(response, url.pathname);
+    sendStatic(response, url.pathname);
   } catch (error) {
     if (error instanceof PortalError) {
       sendJson(response, error.status, { error: error.message },

@@ -1,3 +1,6 @@
+import { createSchedule } from "./schedule.js";
+import { create, displayName, icon, normalizeName, unwrapArray } from "./ui.js";
+import { formatWeekCaption, isoWeek, toIsoDate, weekRange } from "./calendar.js";
 import { activate, api, logout } from "./session.js";
 import {availableSlots, suggestSlot, day, lessonKey, remainingWorks, topicCode} from "./ktp-slots.js";
 const loginView = document.querySelector("#login-view");
@@ -7,22 +10,13 @@ const loginMessage = document.querySelector("#login-message");
 const groupList = document.querySelector("#groups");
 const subjectList = document.querySelector("#subjects");
 const journalPanel = document.querySelector("#journal-panel");
-const scheduleContent = document.querySelector("#schedule-content");
-const todayContent = document.querySelector("#today-content");
-const teacherSelect = document.querySelector("#teacher-select");
 const connectionLabel = document.querySelector("#connection-label");
 const toast = document.querySelector("#toast");
 const workspaceNav = document.querySelector("#workspace-nav");
 
 let currentGroup;
 let profile;
-const preferenceKey = () => profile?.key && "ris-teacher/" + profile.key;
-const normalizeName = s => String(s || "").toLocaleLowerCase("ru").replace(/ё/g,"е").trim().replace(/\s+/g," ");
 let journalVersion = 0;
-let scheduleVersion = 0;
-let todayVersion = 0;
-let appliedTeacher = "";
-let weekOffset = 0;
 let toastTimer;
 
 function showToast(message) {
@@ -39,7 +33,7 @@ function setConnection(connected) {
 
 const refreshJournal = document.querySelector("#refresh-journal");
 let groupsRequested = false;
-let scheduleRequested = false;
+const schedule = createSchedule(workspace, openScheduleJournal);
 
 function goToSection(id, heading) {
   for (const panel of workspace.children) panel.hidden = panel.id !== id;
@@ -54,7 +48,7 @@ function goToSection(id, heading) {
     groupsRequested = true;
     void loadGroups().catch(() => { groupsRequested = false; });
   }
-  if (id === "schedule" && (!scheduleRequested || !timetable || timetable.expires <= Date.now()) && !teacherSelect.disabled) void loadSchedule();
+  if (id === "schedule") schedule.showCalendar();
   for (const link of workspaceNav.querySelectorAll("a")) {
     if (link.hash === `#${id}`) link.setAttribute("aria-current", "location");
     else link.removeAttribute("aria-current");
@@ -62,44 +56,6 @@ function goToSection(id, heading) {
   heading.tabIndex = -1;
   heading.focus({preventScroll: true});
   document.getElementById(id).scrollIntoView({block: "start"});
-}
-
-function unwrapArray(value, preferredKeys = []) {
-  if (Array.isArray(value)) return value;
-  if (!value || typeof value !== "object") return [];
-  for (const key of [...preferredKeys, "data", "items", "results"]) {
-    if (Array.isArray(value[key])) return value[key];
-  }
-  return [];
-}
-
-function displayName(value, fallback = "Без названия") {
-  if (!value || typeof value !== "object") return String(value ?? fallback);
-  const person = value.personName || ((value.lastName || value.surname) && value);
-  if (person && typeof person === "object") {
-    const parts = [person.lastName || person.surname, person.firstName || person.name, person.middleName || person.patronymic].filter(Boolean);
-    if (parts.length) return parts.join(" ");
-  }
-  return String(value.name || value.title || value.groupName || value.displayName || (typeof person === "string" ? person : "") || value.code || fallback);
-}
-
-function icon(name, extra = "") {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("class", ("ui-icon " + extra).trim());
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("focusable", "false");
-  const use = document.createElementNS(ns, "use");
-  use.setAttribute("href", "/ui-icons.svg#" + name);
-  svg.append(use);
-  return svg;
-}
-
-function create(tag, className, text) {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  if (text !== undefined) element.textContent = text;
-  return element;
 }
 
 function renderGroups(raw) {
@@ -1661,357 +1617,6 @@ function issueLessonDialog(model, ids, refresh, pairDate = "", preferredWork = n
   dialog.showModal();
 }
 
-function toIsoDate(date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function weekRange(today = new Date(), offset = weekOffset, days = 14) {
-  const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + offset * 7);
-  const sunday = new Date(monday);
-  sunday.setDate(sunday.getDate() + days - 1);
-  return { from: toIsoDate(monday), to: toIsoDate(sunday) };
-}
-
-function isoWeek(monday) {
-  const thursday = new Date(`${monday}T00:00:00Z`);
-  thursday.setUTCDate(thursday.getUTCDate() + 3);
-  const yearStart = Date.UTC(thursday.getUTCFullYear(), 0, 1);
-  return Math.floor((thursday.valueOf() - yearStart) / (7 * 86400000)) + 1;
-}
-
-function formatDay(value) {
-  const date = new Date(`${String(value).slice(0, 10)}T12:00:00`);
-  if (!Number.isFinite(date.valueOf())) return String(value || "День");
-  return new Intl.DateTimeFormat("ru-RU", { weekday: "short", day: "numeric", month: "short" }).format(date);
-}
-
-function datesBetween(from, to) {
-  const start = new Date(`${from}T12:00:00`);
-  const end = new Date(`${to}T12:00:00`);
-  const dates = [];
-  for (let cursor = start; Number.isFinite(cursor.valueOf()) && cursor <= end; cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 1)) {
-    dates.push(toIsoDate(cursor));
-  }
-  return dates;
-}
-
-function formatWeekCaption(from, to) {
-  const start = new Date(`${from}T12:00:00`);
-  const end = new Date(`${to}T12:00:00`);
-  return new Intl.DateTimeFormat("ru-RU",{day:"numeric",month:"short",year:"numeric"}).formatRange(start,end);
-}
-
-function roomName(room) {
-  if (!room) return "";
-  if (typeof room === "string") return room;
-  const building = room.building?.name || room.buildingName;
-  const name = room.name || room.number || "";
-  return [building, name].filter(Boolean).join(" · ");
-}
-
-function scheduleDays(raw) {
-  const days = Array.isArray(raw?.days) ? raw.days : raw?.data?.days;
-  return Array.isArray(days) ? days : null;
-}
-
-function scheduleDayDate(entry) {
-  return String(entry?.date || entry?.day || "").slice(0, 10);
-}
-
-function renderSchedule(raw, from, to) {
-  const rawDays = scheduleDays(raw);
-  scheduleContent.replaceChildren();
-  if (!rawDays) {
-    scheduleContent.append(create("div", "empty", "Портал не вернул занятия на выбранные даты."));
-    return;
-  }
-  const byDate = new Map();
-  for (const entry of rawDays) {
-    const date = scheduleDayDate(entry);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) byDate.set(date, entry);
-  }
-  const dates = datesBetween(from, to);
-  const today = toIsoDate(new Date());
-  const grid = create("div", "schedule-grid");
-  let week;
-  for (const [index,date] of dates.entries()) {
-    if (index % 7 === 0) {
-      week=create("section","schedule-week");
-      const period = formatWeekCaption(date, dates[Math.min(index + 6, dates.length - 1)]);
-      week.append(create("h3", "week-title", `Неделя ${isoWeek(date)} · ${period}`));
-      grid.append(week);
-    }
-    const card = create("section", "day-card");
-    const dateObject = new Date(`${date}T12:00:00`);
-    const weekend = [0, 6].includes(dateObject.getDay());
-    if (weekend) card.classList.add("weekend");
-    if (date === today) card.classList.add("today");
-    const heading = create("div", "day-heading");
-    const weekday=create("strong","day-weekday",dateObject.toLocaleDateString("ru-RU",{weekday:"short"}));
-    const dateLabel = create("time", "day-date", date.split("-").reverse().join("."));
-    dateLabel.dateTime = date;
-    heading.append(weekday, dateLabel);
-    if (date === today) heading.append(create("span", "day-today", "Сегодня"));
-    card.append(heading, renderScheduleLessons(byDate.get(date), date));
-    week.append(card);
-  }
-  scheduleContent.append(grid);
-}
-
-function clockMinute(value) {
-  const match = /^(\d{1,2}):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?$/.exec(String(value ?? ""));
-  if (!match || Number(match[1]) > 23) return null;
-  return Number(match[1]) * 60 + Number(match[2]);
-}
-
-function updateLessonClock(card, today, minute) {
-  const {date, start, end} = card.dataset;
-  const active = date === today && minute >= Number(start) && minute < Number(end);
-  card.classList.toggle("current-lesson", active);
-  const label = card.querySelector(".lesson-live");
-  label.hidden = !active;
-  if (active) {
-    card.setAttribute("aria-current", "time");
-    label.textContent = "Идёт пара · ещё " + (Number(end) - minute) + "\u00a0мин";
-  } else {
-    card.removeAttribute("aria-current");
-  }
-}
-
-// One clock for both views. The portal gives local wall times, like the timetable dates.
-let clockTimer;
-function syncLessonClocks() {
-  clearTimeout(clockTimer);
-  if (document.hidden) return;
-  const now = new Date();
-  const today = toIsoDate(now);
-  const minute = now.getHours() * 60 + now.getMinutes();
-  for (const card of workspace.querySelectorAll(".lesson-card[data-start]")) {
-    updateLessonClock(card, today, minute);
-  }
-  for (const card of scheduleContent.querySelectorAll(".day-card")) {
-    const current = card.querySelector("time").dateTime === today;
-    if (card.classList.contains("today") === current) continue;
-    card.classList.toggle("today", current);
-    if (current) card.querySelector(".day-heading").append(create("span", "day-today", "Сегодня"));
-    else card.querySelector(".day-today")?.remove();
-  }
-  if (!workspace.hidden && !document.querySelector("#home").hidden && appliedTeacher &&
-      todayContent.dataset.day !== today) void loadToday();
-  clockTimer = setTimeout(syncLessonClocks, 60000 - (now.getTime() % 60000));
-}
-
-function renderScheduleLessons(entry, date, detailed = false) {
-  const body = create("div", "day-body");
-  const events = Array.isArray(entry?.lessons) ? entry.lessons : [];
-  const lessonRows = events.flatMap((event) => {
-    const lessons = Array.isArray(event.lessons) ? event.lessons : [];
-    return lessons.map((lesson) => ({ event, lesson }));
-  });
-  lessonRows.sort((left, right) => {
-    const byTime = String(left.event?.startTime || "").localeCompare(String(right.event?.startTime || ""));
-    if (byTime) return byTime;
-    return displayName(left.lesson?.scheduleSubject || left.lesson?.subject || {}, "").localeCompare(
-      displayName(right.lesson?.scheduleSubject || right.lesson?.subject || {}, ""), "ru");
-  });
-  if (!lessonRows.length) {
-    body.append(create("p", "day-empty", entry?.isHoliday ? "Выходной" : "Нет занятий"));
-  }
-  const now = new Date();
-  const today = toIsoDate(now);
-  for (const { event, lesson } of lessonRows) {
-    const group = lesson.studentGroup || lesson.group;
-    const subject = lesson.scheduleSubject || lesson.subject;
-    const groupId = group?.id || lesson.studentGroupId;
-    const subjectId = subject?.id || lesson.scheduleSubjectId;
-    const button = create("button", "lesson-card");
-    button.type = "button";
-    button.disabled = !(groupId && subjectId);
-    const times = [event.startTime, event.endTime].filter(Boolean).map((value) => String(value).slice(0, 5)).join("–");
-    const clock = create("span", "lesson-clock");
-    clock.append(create("span", "lesson-time", times || (event.ring ? "Пара " + event.ring : "Занятие")));
-    button.append(clock);
-    const start = clockMinute(event.startTime);
-    const end = clockMinute(event.endTime);
-    if (start !== null && end !== null && start < end) {
-      Object.assign(button.dataset, {date, start, end});
-      clock.append(create("span", "lesson-live"));
-      updateLessonClock(button, today, now.getHours() * 60 + now.getMinutes());
-    }
-    button.append(create("span", "lesson-name", displayName(subject, "Предмет не указан")));
-    const groupLabel = group?.name || group?.code || "Группа не указана";
-    const room = roomName(lesson.classroom || lesson.room);
-    const details = [groupLabel, room];
-    if (detailed) {
-      if (group?.name || group?.code) details[0] = "Группа " + groupLabel;
-      if (room && !/^ауд/i.test(room)) details[1] = "Ауд. " + room;
-      if (lesson.subgroup?.name) details.push(lesson.subgroup.name);
-      if (lesson.lessonType?.name) details.push(lesson.lessonType.name);
-    }
-    const meta = create("span", "lesson-meta");
-    if (detailed) {
-      for (const [index, detail] of details.entries()) {
-        if (!detail) continue;
-        const part = create("span", "lesson-detail");
-        if (index < 2) part.append(icon(index === 0 ? "group" : "pin"));
-        part.append(detail);
-        meta.append(part);
-      }
-    } else {
-      meta.textContent = details.filter(Boolean).join(" · ");
-    }
-    button.append(meta);
-    if (groupId && subjectId) {
-      const action = create("span", "lesson-action", "Открыть журнал");
-      action.append(icon("forward"));
-      button.append(action);
-      button.addEventListener("click", () => openScheduleJournal(groupId, subjectId, group, date, subject));
-    }
-    body.append(button);
-  }
-  return body;
-}
-
-// Keep only the most recent timetable and share concurrent reads for the same period.
-let timetable;
-function readTimetable(teacherId, from, to) {
-  const path = "/api/schedule/timetable?teacherId=" + encodeURIComponent(teacherId) + "&from=" + from + "&to=" + to;
-  if (timetable?.path === path && timetable.expires > Date.now()) return timetable.request;
-  const entry = {path, expires: Infinity};
-  entry.request = api(path).then(data => {
-    if (!scheduleDays(data)) throw new Error("Портал не вернул расписание.");
-    entry.expires = Date.now() + 30000;
-    return data;
-  }).catch(error => {
-    if (timetable === entry) timetable = null;
-    throw error;
-  });
-  timetable = entry;
-  return entry.request;
-}
-
-function firstTeachingDay(data, from, to) {
-  const days = scheduleDays(data).filter(entry => {
-    const date = scheduleDayDate(entry);
-    return date >= from && date <= to && Array.isArray(entry.lessons) &&
-      entry.lessons.some(event => Array.isArray(event.lessons) && event.lessons.length);
-  });
-  return days.sort((a,b) => scheduleDayDate(a).localeCompare(scheduleDayDate(b)))[0];
-}
-
-async function loadToday() {
-  const version = ++todayVersion;
-  const now = new Date();
-  const date = toIsoDate(now);
-  todayContent.dataset.day = date;
-  document.querySelector("#today-date").textContent = now.toLocaleDateString("ru-RU", {
-    weekday: "long", day: "numeric", month: "long", year: "numeric",
-  });
-  if (appliedTeacher) {
-    const teacher = [...teacherSelect.options].find(option => option.value === appliedTeacher);
-    if (teacher) document.querySelector("#today-date").append(create("span", "today-teacher", teacher.text));
-  }
-  if (!appliedTeacher) {
-    todayContent.replaceChildren(create("div", "empty", "Выберите преподавателя в расписании."));
-    const choose = create("a", "secondary-button home-schedule-link", "Выбрать преподавателя");
-    choose.href = "#schedule";
-    todayContent.append(choose);
-    return;
-  }
-  todayContent.replaceChildren(create("div", "empty", "Загружаем занятия на сегодня…"));
-  try {
-    const range = weekRange(now, 0);
-    const raw = await readTimetable(appliedTeacher, range.from, range.to);
-    if (version !== todayVersion) return;
-    let entry = firstTeachingDay(raw, date, range.to);
-    if (entry && scheduleDayDate(entry) === date) {
-      todayContent.replaceChildren(renderScheduleLessons(entry, date, true));
-      return;
-    }
-    const empty = create("p", "today-empty", "Сегодня нет пар.");
-    todayContent.replaceChildren(empty);
-    if (!entry) {
-      const start = new Date(range.to + "T12:00:00");
-      start.setDate(start.getDate() + 1);
-      const end = new Date(now);
-      end.setDate(now.getDate() + 30);
-      const from = toIsoDate(start), to = toIsoDate(end);
-      const loading = create("p", "today-empty", "Ищем ближайшие занятия…");
-      todayContent.append(loading);
-      try {
-        const future = await readTimetable(appliedTeacher, from, to);
-        if (version !== todayVersion) return;
-        entry = firstTeachingDay(future, from, to);
-      } catch {
-        if (version === todayVersion) loading.textContent = "Не удалось загрузить ближайшие занятия. Откройте расписание ещё раз.";
-        return;
-      }
-      loading.remove();
-    }
-    if (!entry) {
-      empty.textContent = "Сегодня нет пар. На ближайшие 30 дней занятий в расписании нет.";
-      return;
-    }
-    const next = scheduleDayDate(entry);
-    const label = new Date(next + "T12:00:00").toLocaleDateString("ru-RU", {
-      weekday:"long", day:"numeric", month:"long", year:"numeric"
-    });
-    todayContent.append(create("h2", "next-day", "Ближайшие пары · " + label), renderScheduleLessons(entry, next, true));
-  } catch (error) {
-    if (version === todayVersion) todayContent.replaceChildren(create("div", "error-box", error.message));
-  }
-}
-
-async function loadSchedule() {
-  const version = ++scheduleVersion;
-  scheduleRequested = true;
-  const { from, to } = weekRange();
-  document.querySelector("#week-caption").textContent = formatWeekCaption(from, to);
-  const weekButton = document.querySelector("#current-week");
-  weekButton.textContent = `Неделя ${isoWeek(from)}`;
-  weekButton.setAttribute("aria-label", `${weekButton.textContent}. Вернуться к текущей неделе`);
-  if (!appliedTeacher) {
-    scheduleContent.replaceChildren(create("div", "empty", "Выберите своё имя в списке преподавателей."));
-    return;
-  }
-  scheduleContent.replaceChildren(create("div", "empty", "Загружаем расписание…"));
-  try {
-    const data = await readTimetable(appliedTeacher, from, to);
-    if (version === scheduleVersion) renderSchedule(data, from, to);
-  } catch (error) {
-    if (version !== scheduleVersion) return;
-    scheduleContent.replaceChildren(create("div", "error-box", error.message));
-  }
-}
-
-function renderTeachers(raw) {
-  const teachers = unwrapArray(raw, ["teachers"]);
-  teacherSelect.replaceChildren();
-  teacherSelect.append(new Option("Выберите преподавателя", ""));
-  for (const teacher of teachers) {
-    const id = teacher?.id ?? teacher?.teacherId;
-    if (!id) continue;
-    const option = new Option(displayName(teacher, "Преподаватель"), String(id));
-    teacherSelect.append(option);
-  }
-  let saved;
-  try { saved = preferenceKey() && localStorage.getItem(preferenceKey()); } catch {}
-  const name = normalizeName(profile?.name);
-  const matches = name ? teachers.filter(t => {
-    const full = normalizeName(displayName(t));
-    return full === name || full.startsWith(name + " ");
-  }) : [];
-  teacherSelect.value = matches.length === 1 ? String(matches[0].id ?? matches[0].teacherId) :
-    saved && [...teacherSelect.options].some(o => o.value === saved) ? saved : "";
-  teacherSelect.disabled = teachers.length === 0;
-  document.querySelector("#apply-teacher").disabled = teachers.length === 0;
-  if (!teachers.length) scheduleContent.replaceChildren(create("div", "error-box", "Не удалось загрузить список преподавателей."));
-}
-
 async function loadGroups() {
   groupList.replaceChildren(create("div", "empty", "Загружаем группы…"));
   try {
@@ -2019,19 +1624,6 @@ async function loadGroups() {
   } catch (error) {
     groupList.replaceChildren(create("div", "error-box", error.message));
     throw error;
-  }
-}
-
-async function loadTeachers() {
-  try {
-    renderTeachers(await api("/api/schedule/teachers"));
-    appliedTeacher = teacherSelect.value;
-    if (!document.querySelector("#schedule").hidden && !scheduleRequested) void loadSchedule();
-    await loadToday();
-  } catch {
-    const message = "Не удалось загрузить преподавателей. Можно открыть предмет через каталог групп.";
-    scheduleContent.replaceChildren(create("div", "error-box", message));
-    todayContent.replaceChildren(create("div", "error-box", message));
   }
 }
 
@@ -2043,7 +1635,7 @@ function showWorkspace() {
   document.querySelector(".topbar").hidden = false;
   setConnection(true);
   if (location.hash) showSection(location.hash);
-  void loadTeachers();
+  void schedule.start(profile);
 }
 
 loginForm.addEventListener("submit", async (event) => {
@@ -2081,7 +1673,7 @@ function showSection(hash) {
     goToSection("schedule", document.querySelector("#schedule-title"));
   } else {
     goToSection("home", document.querySelector("#home-title"));
-    if (appliedTeacher) void loadToday();
+    schedule.showToday();
   }
 }
 
@@ -2091,9 +1683,6 @@ document.addEventListener("click", event => {
   event.preventDefault();
   showSection(link.hash);
 });
-document.addEventListener("visibilitychange", syncLessonClocks);
-window.addEventListener("pageshow", syncLessonClocks);
-syncLessonClocks();
 window.addEventListener("popstate", () => {
   if (!workspace.hidden) showSection(location.hash || "#home");
 });
@@ -2101,31 +1690,17 @@ document.querySelector("#refresh-groups").addEventListener("click", () => {
   loadGroups().then(() => showToast("Список групп обновлён."), (error) => showToast(error.message));
 });
 
-document.querySelector("#apply-teacher").addEventListener("click", () => {
-  timetable = null;
-  appliedTeacher = teacherSelect.value;
-  weekOffset = 0;
-  loadToday();
-  loadSchedule();
-});
-document.querySelector("#previous-week").addEventListener("click", () => {
-  weekOffset--;
-  loadSchedule();
-});
-document.querySelector("#next-week").addEventListener("click", () => {
-  weekOffset++;
-  loadSchedule();
-});
-document.querySelector("#current-week").addEventListener("click", () => {
-  weekOffset = 0;
-  loadSchedule();
-  loadToday();
-});
-
 document.querySelector("#logout").addEventListener("click", logout);
 
 try {
   const session = await api("/api/session");
+  if (session.release) {
+    const label = "Сборка " + session.release;
+    connectionLabel.title = label;
+    const release = document.querySelector("#release");
+    release.textContent = label;
+    release.hidden = false;
+  }
   profile = session.profile;
   if (session.authenticated) {
     if (activate(session)) showWorkspace();

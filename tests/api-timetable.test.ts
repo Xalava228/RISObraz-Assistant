@@ -1,0 +1,56 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createTimetable, firstTeachingDay } from "../api/public/timetable.js";
+import { datesBetween, isoWeek, weekRange } from "../api/public/calendar.js";
+
+test("На стыке года календарь показывает две полные недели с понедельника", () => {
+  const {from,to} = weekRange(new Date(2027,0,1));
+  assert.equal(from, "2026-12-28");
+  assert.equal(to, "2027-01-10");
+  const days = datesBetween(from,to);
+  assert.equal(days.length,14);
+  assert.equal(isoWeek(days[0]),53);
+  assert.equal(isoWeek(days[7]),1);
+});
+
+test("Поиск следующей пары пропускает пустые события и учитывает период", () => {
+  const full = {lessons:[{lessons:[{id:1}]}]};
+  const data = {data:{days:[
+    {...full,date:"2026-12-25"},
+    {date:"2026-12-13",lessons:[null,{lessons:[null]}]},
+    {...full,date:"2026-12-12"},
+    {...full,date:"2026-12-14"},
+  ]}};
+  assert.equal(firstTeachingDay(data,"2026-12-13","2026-12-24").date,"2026-12-14");
+  assert.equal(firstTeachingDay(data,"2026-12-15","2026-12-24"),undefined);
+});
+
+test("Домашняя страница и календарь делят запрос, поиск следующих пар не сбрасывает период",async()=>{
+  let time=0, reads=0;
+  const cache=createTimetable(async()=>({days:[],read:++reads}),()=>time);
+  const current=()=>cache.read("1","2026-12-07","2026-12-20");
+  const first=current();
+  assert.equal(first,current());
+  await first;
+  await cache.read("1","2026-12-21","2027-01-11");
+  assert.equal(current(),first);
+  assert.equal((await cache.read("2","2026-12-07","2026-12-20")).read,3);
+  time=30000;
+  assert.equal((await current()).read,4);
+  cache.clear();
+  assert.equal((await current()).read,5);
+});
+
+test("Сбой предыдущей загрузки не удаляет свежую версию расписания",async()=>{
+  const old=Promise.withResolvers<unknown>();
+  let reads=0;
+  const cache=createTimetable(async()=>++reads===1?old.promise:{days:[]});
+  const read=()=>cache.read("1","2026-12-07","2026-12-20");
+  const failed=read();
+  cache.clear();
+  const next=read();
+  old.reject(new Error("offline"));
+  await assert.rejects(failed,/offline/);
+  assert.equal(read(),next);
+  assert.equal(reads,2);
+});

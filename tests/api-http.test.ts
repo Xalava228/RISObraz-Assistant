@@ -34,9 +34,35 @@ test("Локальная диагностика не обращается к п�
     const after = await (await fetch(url,{headers})).json();
     assert.equal(after.lastFiveMinutes.responses,2);
     assert.deepEqual(Object.keys(after).sort(),["lastFiveMinutes","uptimeSeconds","writesEnabled"]);
-    assert.deepEqual(await (await fetch(base+"/api/health")).json(),{ok:true,mode:"local"});
+    const health = await (await fetch(base+"/api/health")).json();
+    assert.equal(health.ok,true);
+    assert.equal(health.mode,"local");
+    assert.equal(health.lastFiveMinutes,undefined);
   },true));
 
+test("Страница входа, API и модули фронтенда относятся к одной сборке", () =>
+  withServer(false, async base => {
+    const {release,build} = await (await fetch(base+"/api/health")).json();
+    assert.match(release,/^[a-f0-9]{7,8}$/);
+    assert.match(build,/^[a-f0-9]{16}$/);
+    assert.equal((await (await fetch(base+"/api/session")).json()).release, release);
+    const {assetEntries} = await import("../api/public-assets.mjs");
+    for (const asset of assetEntries()) {
+      const response = await fetch(base + "/" + (asset.name === "index.html" ? "" : asset.name));
+      assert.equal(response.status,200);
+      assert.equal(response.headers.get("x-ris-build"),build);
+      assert.equal(response.headers.get("cache-control"),"no-store");
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()),asset.body);
+    }
+    const browser = await chromium.launch({channel:"chromium"});
+    try {
+      const page = await browser.newPage({viewport:{width:320,height:680}});
+      await page.goto(base);
+      await expect(page.locator("#release")).toHaveText("Сборка "+release);
+      await expect(page.locator("#login")).toBeVisible();
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+    } finally {await browser.close();}
+  }));
 test("HTTP API связывает вход, сохранение оценки, проверку журнала и выход", {timeout:15000},()=>withServer(false,async base=>{
   const session=base+"/api/session";
   assert.equal((await fetch(base+"/api/gradebook/groups")).status,401);
@@ -93,14 +119,14 @@ test("Свободная суббота показывает все пары п�
       return route.fulfill({json:{days:[
         {date:"2026-12-15",lessons:[pair("11:00")]},
         {date:"2026-12-12",lessons:[{lessons:[]}]},
-        {date:"2026-12-14",lessons:[pair("09:20"),pair("08:00")]}
+        {date:"2026-12-14",lessons:[pair("11:00"),pair("9:20")]}
       ]}});
     });
     await page.goto(base);
     await expect(page.locator("#today-date")).toContainText("суббота");
     await expect(page.locator(".today-empty")).toContainText("Сегодня нет пар");
     await expect(page.locator(".next-day")).toContainText("14 декабря");
-    await expect(page.locator("#today-content .lesson-time")).toHaveText(["08:00","09:20"]);
+    await expect(page.locator("#today-content .lesson-time")).toHaveText(["09:20","11:00"]);
     await page.locator("#today-content .lesson-card").first().click();
     await expect(page.locator("#journal-panel .student-fullname").first()).toBeVisible();
     await page.locator('a[href="#schedule"]').click();

@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { build } from "./release.mjs";
 
 // Use the same configuration as the scheduled task, without printing its contents.
 try {
@@ -17,7 +18,15 @@ async function localStatus() {
   const port = Number(process.env.RISOBRAZ_API_PORT || 4179);
   const url = "http://127.0.0.1:" + port + "/api/diagnostics";
   try {
-    const data = await (await get(url, { "X-RIS-Check": "1" })).json();
+    const [stats, health] = await Promise.all([
+      get(url, { "X-RIS-Check": "1" }), get(new URL("/api/health", url)),
+    ]);
+    const data = await stats.json();
+    const version = await health.json();
+    if (version.build !== build) {
+      console.error("Сервер запущен с другой версией кода. Проверьте папку и перезапустите приложение.");
+      process.exitCode = 1;
+    }
     const counts = data.lastFiveMinutes;
     const mode = data.writesEnabled ? "запись разрешена" : "только просмотр";
     console.log(`Сервер на порту ${port} работает ${Math.floor(data.uptimeSeconds / 60)} мин, ${mode}.`);
@@ -42,8 +51,14 @@ async function publicStatus() {
     const url = new URL(origin);
     if (url.protocol !== "https:" || url.origin !== origin) throw new Error();
     const [health, page] = await Promise.all([get(origin + "/api/health"), get(origin + "/")]);
-    if (!(await health.json()).ok || !(await page.text()).includes('id="login-form"')) throw new Error();
-    console.log("Публичная ссылка открывается, API и страница входа отвечают.");
+    const version = await health.json();
+    if (!version.ok || !(await page.text()).includes('id="login-form"')) throw new Error();
+    if (version.build !== build || page.headers.get("x-ris-build") !== build) {
+      console.error("Сборка по публичной ссылке отличается от файлов проекта. Проверьте порт и перезапустите приложение.");
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`Публичная ссылка открывается. Страница входа и API совпадают с проектом · сборка ${version.release}.`);
   } catch {
     console.error("Не удалось проверить публичную ссылку. Проверьте адрес, интернет и HTTPS.");
     process.exitCode = 1;

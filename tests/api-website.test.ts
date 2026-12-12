@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
+import { publicAsset } from "../api/public-assets.mjs";
 import { chromium, expect } from "@playwright/test";
 
 test("Сайт без расширения открывает журнал семестра пары и считает часы КТП", async () => {
@@ -66,8 +66,9 @@ test("Сайт без расширения открывает журнал се�
         if (key.includes("/subjects/")) journalReads.push(key);
         return route.fulfill({status: key in fixture ? 200 : 404, json: fixture[key] ?? {}});
       }
-      if (!["/","/app.js","/session.js","/ktp-slots.js","/styles.css"].includes(pathname)) return route.abort();
-      await route.fulfill({path: resolve("api/public", pathname === "/" ? "index.html" : pathname.slice(1))});
+      const asset = publicAsset(pathname);
+      if (!asset) return route.abort();
+      await route.fulfill({body: asset.body, contentType: asset.type});
     });
     await page.goto("http://workspace.test/");
     await expect(page.getByLabel("Преподаватель", {exact:true})).toHaveValue("3");

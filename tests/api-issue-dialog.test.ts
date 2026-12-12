@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
+import { publicAsset } from "../api/public-assets.mjs";
 import { chromium, expect, type Page } from "@playwright/test";
 
 const subject = {id: 44, name: "Дизайн", editable: true, isAttendanceEditable: true};
@@ -51,8 +51,9 @@ async function mountSite(page: Page, journal: unknown, onTopic: (body: any) => a
       }
       return route.fulfill({status: key in fixture ? 200 : 404, json: fixture[key] ?? {}});
     }
-    if (!["/", "/app.js","/session.js", "/ktp-slots.js", "/styles.css"].includes(pathname)) return route.abort();
-    await route.fulfill({path: resolve("api/public", pathname === "/" ? "index.html" : pathname.slice(1))});
+    const asset = publicAsset(pathname);
+    if (!asset) return route.abort();
+    await route.fulfill({body: asset.body, contentType: asset.type});
   });
   await page.goto("http://workspace.test/#schedule");
   await expect(page.getByLabel("Преподаватель", {exact: true})).toHaveValue("3");
