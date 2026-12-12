@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark light" />
-    <meta name="theme-color" content="#101318" />
+    <meta name="theme-color" content="#101620" />
     <title>RISОбраз · Рабочее место преподавателя</title>
     <link rel="icon" href="/brand-icon.svg?v=2" type="image/svg+xml" />
     <script src="/theme.js"></script>
@@ -16,22 +16,21 @@
       <a class="brand" href="/" aria-label="RISОбраз Assistant">
         <img class="brand-logo brand-logo-dark" src="/brand.svg" width="1328" height="464" alt="" />
         <img class="brand-logo brand-logo-light" src="/brand-light.svg" width="1328" height="464" alt="" />
-
       </a>
 
       <button id="theme-toggle" class="secondary-button theme-toggle" type="button" ><svg class="ui-icon " aria-hidden="true" focusable="false"><use href="/ui-icons.svg#sun"></use></svg><span>Светлая тема</span></button>
       <nav id="workspace-nav" aria-label="Разделы" hidden>
-        <a class="nav-item" href="#home" aria-current="location">Главная</a>
-        <a class="nav-item" href="#schedule">Расписание</a>
-        <a class="nav-item" href="#journal-panel">Журнал</a>
-        <a class="nav-item" href="#gradebook">Каталог</a>
+        <a class="nav-item" href="#home" aria-current="location"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/ui-icons.svg#home"></use></svg>Главная</a>
+        <a class="nav-item" href="#schedule"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/ui-icons.svg#calendar"></use></svg>Расписание</a>
+        <a class="nav-item" href="#journal-panel"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/ui-icons.svg#journal"></use></svg>Журнал</a>
+        <a class="nav-item" href="#gradebook"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/ui-icons.svg#catalog"></use></svg>Каталог</a>
       </nav>
     </aside>
 
     <main class="main">
       <header class="topbar">
         <div class="connection"><span class="dot"></span><span id="connection-label">Проверяем соединение</span></div>
-        <button id="logout" class="quiet-button" type="button" hidden>Выйти</button>
+        <button id="logout" class="quiet-button" type="button" hidden><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/ui-icons.svg#logout"></use></svg>Выйти</button>
       </header>
 
       <section id="login-view" class="login-layout" hidden>
@@ -54,7 +53,7 @@
         <section id="home" class="panel home-panel" aria-labelledby="home-title">
           <div class="panel-heading">
             <div><h1 id="home-title">Расписание на сегодня</h1><p id="today-date"></p></div>
-            <a class="secondary-button home-schedule-link" href="#gradebook">Группы и предметы</a>
+            <a class="secondary-button home-schedule-link" href="#gradebook"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/ui-icons.svg#catalog"></use></svg>Группы и предметы</a>
           </div>
           <div id="today-content" class="schedule-content" aria-live="polite">
             <div class="empty">Загружаем занятия на сегодня…</div>
@@ -83,9 +82,15 @@
 
         <section id="journal-panel" class="panel journal-panel" hidden>
           <div class="panel-heading journal-heading">
-            <div><h2 id="journal-title">Журнал предмета</h2></div>
-            <button id="refresh-journal" class="secondary-button" type="button" hidden>Обновить журнал</button>
-            <span class="read-only-badge">Просмотр</span>
+            <div class="journal-identity">
+              <h2 id="journal-title">Журнал предмета</h2>
+              <span class="read-only-badge">Просмотр</span>
+            </div>
+            <div class="journal-heading-actions">
+              <button id="refresh-journal" class="secondary-button" type="button" hidden>
+                <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/ui-icons.svg#refresh"></use></svg>Обновить журнал
+              </button>
+            </div>
           </div>
           <div id="journal-content" class="journal-content"></div>
         </section>

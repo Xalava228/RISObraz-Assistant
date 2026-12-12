@@ -193,7 +193,7 @@ async function openGroup(group) {
   }
 }
 
-async function openSubject(entryId, subject, group = currentGroup, restore = false, pairDate = "", savedId = null, verifiedJournal = null) {
+async function openSubject(entryId, subject, group = currentGroup, restore = false, pairDate = "", savedId = null, verifiedJournal = null, resumeGrade = null) {
   const subjectId = subject.id ?? subject.scheduleSubjectId;
   if (!entryId || !subjectId) return;
   const groupId = Number(group?.id ?? group?.studentGroupId ?? currentGroup?.id ?? currentGroup?.studentGroupId);
@@ -206,9 +206,8 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
   document.querySelector("#journal-title").textContent = `${displayName(subject)} · ${groupName}`;
   if (!restore && !pairDate) goToSection("journal-panel", document.querySelector("#journal-title"));
   const content = document.querySelector("#journal-content");
-  const oldTable = content.querySelector(".gradebook-table-wrap");
-  const left = restore ? oldTable?.scrollLeft || 0 : 0;
-  const top = restore ? oldTable?.scrollTop || 0 : 0;
+  const position = restore ? content.querySelector(".gradebook-table-wrap")?.dataset : null;
+  if (!restore) resetJournalControls();
   const topicsOpen = restore && content.querySelector(".ktp-read-panel")?.open;
   const statistics = restore ? content.querySelector(".lesson-statistics") : null;
   const statisticsOptions = statistics ? {
@@ -222,7 +221,9 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
     if (version !== journalVersion) return;
     content.replaceChildren();
     const editable = subject.editable === true;
-    journalPanel.querySelector(".read-only-badge").textContent = editable ? "Оценки" : subject.isAttendanceEditable ? "Посещаемость" : "Просмотр";
+    const permissions = journalPanel.querySelector(".read-only-badge");
+    permissions.hidden = false;
+    permissions.textContent = editable ? "Оценки" : subject.isAttendanceEditable ? "Посещаемость" : "Просмотр";
     const journalTools = create("div", "journal-tools");
     journalTools.append(create("p", "read-only-note", editable ? "Откройте ячейку для редактирования отметки." : subject.isAttendanceEditable ? "Откройте ячейку, чтобы отметить посещаемость." : "Предмет открыт для просмотра."));
     content.append(journalTools);
@@ -234,15 +235,25 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
       [groupId, Number(entryId), Number(subjectId)].every((value) => Number.isSafeInteger(value) && value > 0)
       ? {group: groupId, entry: Number(entryId), subject: Number(subjectId)}
       : null;
-    const context = {pairDate, drag:null, ids, model, refresh:(id, journal) => openSubject(entryId, subject, group, true, pairDate, id, journal)};
+    const address = {group: groupId, entry: Number(entryId), subject: Number(subjectId)};
+    const context = {
+      pairDate, drag: null, ids, model, address, editable, tools: journalTools,
+      current: () => version === journalVersion && !journalPanel.hidden,
+      refresh: (id, journal, resume) => openSubject(entryId, subject, group, true, pairDate, id, journal, resume),
+    };
     renderIssueAction(model, ids, context.refresh, pairDate);
     const table = renderGradebookTable(model, editable || attendance ? (student, lesson) => {
       if (version !== journalVersion) return;
       gradeDialog(student, lesson, {
-        group: groupId, entry: Number(entryId), subject: Number(subjectId), editable, attendance,
+        ...address, editable, attendance,
       }, journal => openSubject(entryId, subject, group, true, pairDate, null, journal));
-    } : undefined, context);
-    if (table) content.append(create("p", "table-scroll-tip", "Прокрутите таблицу вбок, чтобы увидеть другие даты."), table);
+    } : undefined, context, position, savedId);
+    resizeJournal = table?.layout;
+    if (table) {
+      content.append(table.wrapper);
+      table.layout();
+      if (resumeGrade && context.current()) table.quick?.resume(resumeGrade);
+    }
     else {
       content.append(create("div", "error-box", "Формат ответа отличается от ожидаемой таблицы журнала. Данные не преобразованы, чтобы не перепутать студентов и отметки."));
       content.append(jsonDetails(data, "Ответ портала"));
@@ -261,14 +272,12 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
       };
       journalTools.append(openTopics);
     }
-    if(table) {
-      table.scrollLeft=left; table.scrollTop=top;
-      const col = savedId && table.querySelector('[data-lesson-id="'+savedId+'"]');
-      if(col) {
-        col.classList.add("issued-column");
-        table.scrollLeft += col.getBoundingClientRect().left - table.getBoundingClientRect().left - (table.querySelector(".student-column")?.offsetWidth || 0);
-        table.scrollTop=0;
-        col.tabIndex=-1; col.focus({preventScroll:true});
+    if (savedId && table) {
+      const issued = table.wrapper.querySelector(".issued-column");
+      if (issued) {
+        issued.tabIndex = -1;
+        issued.focus({preventScroll: true});
+        issued.scrollIntoView({block: "nearest"});
       }
     }
   } catch (error) {
@@ -284,6 +293,7 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
 
 async function openScheduleJournal(groupId, subjectId, group, lessonDate, subject) {
   const version = ++journalVersion;
+  resetJournalControls();
   const groupInfo = {...(group || {}), id: groupId};
   subjectList.replaceChildren(create("div", "empty", "Чтобы посмотреть список предметов, выберите группу."));
   currentGroup = groupInfo;
@@ -337,10 +347,227 @@ function absenceLabel(value) {
   const text = String(value ?? "").toLowerCase().replace(/[\s_-]/g, "");
   if (text.includes("sickleave") || text.includes("sick")) return "Б";
   if (text.includes("islate") || text === "late") return "О";
-  if (text.includes("notvalid") || text.includes("withoutreason")) return "НП";
+  if (text === "нп" || text.includes("unexcused") || text.includes("notvalid") || text.includes("withoutreason")) return "НП";
   if (text.includes("validreason") || text.includes("excused")) return "УП";
   if (text.includes("absent") || text === "нб") return "НБ";
   return String(value ?? "Отсутствие");
+}
+
+function absenceClass(value) {
+  return absenceLabel(value) === "НП" ? "absence-badge absence-unexcused" : "absence-badge";
+}
+
+function canEditCell(student, lesson) {
+  const date = day(lesson);
+  return lesson.id && student.id &&
+    (student.startDate === null || (student.startDate && date >= String(student.startDate).slice(0, 10))) &&
+    (!student.endDate || date < String(student.endDate).slice(0, 10)) &&
+    (lesson.markSets == null || typeof lesson.markSets === "object") &&
+    (lesson.tasks || []).every(t => Number.isSafeInteger(t.id) && t.id > 0);
+}
+
+function ungradedTasks(student, lesson) {
+  if (!canEditCell(student, lesson)) return [];
+  const set = lesson.markSets?.[student.id];
+  if (set?.absenceType) return [];
+  return (lesson.tasks || []).filter(task => {
+    const value = set?.marks?.[task.id]?.value;
+    return value == null || value === "";
+  });
+}
+
+function taskTitle(task) {
+  return task?.topic || task?.name || task?.title || "";
+}
+
+async function verifiedMark(payload) {
+  const result = await api("/api/gradebook/grade?journal=1", {method: "PUT", body: JSON.stringify(payload)});
+  if (result.verified !== true) throw Error("Сохранение не подтверждено.");
+  return result.journal;
+}
+
+// The shortcut is opt-in and only handles unfilled assignments. Corrections use the full editor.
+function quickEntry({tools, wrapper, table, students, lessons, labels, locate, context}) {
+  const toggle = create("button", "secondary-button quick-toggle");
+  const caption = create("span", "", "Быстрый ввод");
+  toggle.append(icon("keyboard"), caption);
+  toggle.setAttribute("aria-pressed", "false");
+  tools.prepend(toggle);
+  const bar = create("div", "quick-bar");
+  bar.hidden = true;
+  const info = create("div", "quick-info");
+  info.setAttribute("role", "status");
+  const name = create("strong");
+  const hint = create("span");
+  info.append(name, hint);
+  const chooser = create("select");
+  chooser.setAttribute("aria-label", "Задание для быстрого ввода");
+  const pad = create("div", "quick-pad");
+  const grades = new Map([["5", "Five"], ["4", "Four"], ["3", "Three"], ["2", "Two"]]);
+  for (const [digit, value] of grades) {
+    const key = create("button", gradeClass(value), digit);
+    key.setAttribute("aria-label", "Поставить " + digit);
+    key.onclick = () => submit(value);
+    pad.append(key);
+  }
+  const skip = create("button", "quiet-button", "Пропустить");
+  skip.onclick = () => move(1);
+  pad.append(skip);
+  bar.append(info, chooser, pad);
+  wrapper.insertBefore(bar, table);
+
+  let selected = null;
+  let busy = false;
+  function clear(message = "Выберите пустую ячейку с заданием") {
+    selected = null;
+    table.querySelector(".quick-selected")?.classList.remove("quick-selected");
+    chooser.hidden = pad.hidden = true;
+    name.textContent = message;
+    hint.textContent = "2–5 сразу сохраняют оценку в РИСОбраз. Esc завершает ввод.";
+  }
+  function enable(active) {
+    toggle.setAttribute("aria-pressed", String(active));
+    caption.textContent = active ? "Завершить ввод" : "Быстрый ввод";
+    tools.querySelector(".read-only-note").textContent = active
+      ? "Стрелки вверх и вниз пропускают ячейку. Esc завершает ввод."
+      : "Откройте ячейку для редактирования отметки.";
+    bar.hidden = !active;
+    clear();
+  }
+  toggle.onclick = () => enable(bar.hidden);
+  toggle.onkeydown = event => {
+    if (event.key === "Escape" && !bar.hidden) enable(false);
+  };
+
+  function highlight() {
+    if (!selected) return;
+    const button = locate(selected.student, selected.lesson);
+    button.classList.add("quick-selected");
+    button.focus({preventScroll: true});
+    button.scrollIntoView({block: "nearest"});
+  }
+  function select(student, lesson, task) {
+    clear();
+    selected = {student, lesson, task};
+    name.textContent = displayName(student) + " · " + labels[lessons.indexOf(lesson)];
+    if (!task) {
+      hint.textContent = "На занятии несколько заданий. Выберите нужное.";
+      chooser.replaceChildren(new Option("Выберите задание", ""));
+      for (const item of ungradedTasks(student, lesson)) {
+        chooser.append(new Option(taskTitle(item) || "Задание №" + item.id, String(item.id)));
+      }
+      chooser.hidden = false;
+      highlight();
+      chooser.focus();
+      return;
+    }
+    const title = taskTitle(task);
+    const assignment = normalizeName(title) === "не предусмотрено" ? "Оценка за занятие" : title;
+    hint.textContent = (assignment || "Задание №" + task.id) + " · 2–5 сразу сохраняют оценку";
+    pad.hidden = false;
+    highlight();
+  }
+  chooser.onchange = () => {
+    if (!selected) return;
+    const {student, lesson} = selected;
+    const task = ungradedTasks(student, lesson).find(t => String(t.id) === chooser.value);
+    if (task) select(student, lesson, task);
+  };
+
+  function move(step) {
+    if (!selected?.task || busy) return;
+    const {student, lesson, task} = selected;
+    for (let i = students.indexOf(student) + step; i >= 0 && i < students.length; i += step) {
+      if (ungradedTasks(students[i], lesson).includes(task)) {
+        select(students[i], lesson, task);
+        return;
+      }
+    }
+    if (step < 0) return;
+    clear("До конца списка больше нет пустых ячеек для этого задания.");
+    toggle.focus({preventScroll: true});
+  }
+
+  async function submit(value) {
+    if (busy || !selected?.task || !context.current()) return;
+    const {student, lesson, task} = selected;
+    busy = true;
+    hint.textContent = "Сохраняем " + markLabel(value) + " и сверяем с РИСОбразом…";
+    journalPanel.inert = true;
+    try {
+      const journal = await verifiedMark({
+        ...context.address, kind: "grade", lesson: lesson.id, date: day(lesson),
+        student: student.id, task: task.id, title: taskTitle(task), value,
+        expected: lesson.markSets?.[student.id] ?? null,
+      });
+      if (!context.current()) return;
+      journalPanel.inert = false;
+      await context.refresh(null, journal, {
+        student: student.id, lesson: lesson.id, date: day(lesson), task: task.id, title: taskTitle(task), value,
+      });
+    } catch (error) {
+      if (!context.current()) return;
+      clear("Проверьте запись у студента " + displayName(student) + " за " + labels[lessons.indexOf(lesson)]);
+      hint.textContent = error.message + " Обновите журнал перед повтором.";
+      const reload = create("button", "secondary-button", "Перечитать журнал");
+      reload.onclick = () => refreshJournal.click();
+      bar.append(reload);
+      bar.classList.add("quick-error");
+      toggle.disabled = true;
+      wrapper.querySelector(".journal-pages").inert = true;
+      table.inert = true;
+      journalPanel.inert = false;
+      reload.focus();
+    } finally {
+      journalPanel.inert = false;
+      busy = false;
+    }
+  }
+
+  wrapper.addEventListener("keydown", event => {
+    if (bar.hidden || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+    if (event.key === "Escape" && !toggle.disabled) {
+      enable(false);
+      toggle.focus();
+      return;
+    }
+    if (!selected?.task || !event.target.closest(".quick-selected, .quick-pad")) return;
+    if (grades.has(event.key)) {
+      event.preventDefault();
+      if (!event.repeat) submit(grades.get(event.key));
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      move(event.key === "ArrowDown" ? 1 : -1);
+    }
+  });
+
+  function resume(saved) {
+    enable(true);
+    const student = students.find(s => s.id === saved.student);
+    const lesson = lessons.find(l => l.id === saved.lesson && day(l) === saved.date);
+    const task = lesson?.tasks?.find(t => t.id === saved.task && taskTitle(t) === saved.title);
+    if (!student || !task || lesson.markSets?.[student.id]?.marks?.[task.id]?.value !== saved.value) {
+      clear("Проверьте обновлённый журнал перед продолжением.");
+      return;
+    }
+    selected = {student, lesson, task};
+    move(1);
+    showToast(displayName(student) + " · оценка " + markLabel(saved.value) + " сохранена");
+  }
+
+  return {
+    clear, highlight, resume,
+    pick(student, lesson) {
+      if (bar.hidden) return false;
+      const tasks = ungradedTasks(student, lesson);
+      if (!tasks.length) {
+        clear();
+        return false;
+      }
+      select(student, lesson, lesson.tasks.length === 1 ? tasks[0] : null);
+      return true;
+    },
+  };
 }
 
 function gradeDialog(student, lesson, ids, refresh) {
@@ -369,6 +596,10 @@ function gradeDialog(student, lesson, ids, refresh) {
   const cancel = create("button", "secondary-button", "Отмена");
   const save = create("button", "primary-button", "Сохранить в RISОбраз");
   const current = () => set?.marks?.[chooser.value]?.value;
+  function updateRatingColor() {
+    rating.className = !rating.value ? "" :
+      chooser.value === "attendance" ? absenceClass(rating.value) : gradeClass(rating.value);
+  }
   function choose() {
     const att = chooser.value === "attendance";
     rating.replaceChildren();
@@ -386,6 +617,7 @@ function gradeDialog(student, lesson, ids, refresh) {
       rating.append(new Option("Выберите оценку",""));
       for (const v of ["Five","Four","Three","Two"]) rating.append(new Option(markLabel(v),v));
     }
+    updateRatingColor();
     rating.setAttribute("aria-label", att ? "Посещаемость" : "Новая оценка");
     status.textContent = "Сейчас в журнале: " + (markLabel(current()) || "нет оценки");
     if (att) status.textContent = "Сейчас в журнале: " + (set?.absenceType ? absenceLabel(set.absenceType) : "был");
@@ -394,6 +626,7 @@ function gradeDialog(student, lesson, ids, refresh) {
   }
   chooser.onchange = choose;
   rating.onchange = reason.oninput = () => {
+    updateRatingColor();
     save.disabled = chooser.value === "attendance" ? rating.value === (set?.absenceType || "") && (!rating.value || reason.value === (set?.absenceReason || "")) : !rating.value || rating.value === current() || !chooser.value;
   };
   choose();
@@ -408,15 +641,14 @@ function gradeDialog(student, lesson, ids, refresh) {
     const task = tasks.find(t => String(t.id) === chooser.value);
     status.textContent = "Сохраняем и сверяем с журналом…";
     try {
-      const result = await api("/api/gradebook/grade?journal=1", {method:"PUT", body:JSON.stringify({
+      const journal = await verifiedMark({
         ...ids, student:student.id, lesson:lesson.id, task:task?.id,
-        title:task?.topic || task?.name || task?.title || "", date, value:rating.value || null, expected:set,
+        title:taskTitle(task), date, value:rating.value || null, expected:set,
         kind:chooser.value === "attendance" ? "attendance" : "grade", reason:reason.value,
-      })});
-      if (result.verified !== true) throw Error("Сохранение не подтверждено.");
+      });
       dialog.close();
       showToast("Запись подтверждена журналом.");
-      await refresh(result.journal);
+      await refresh(journal);
     } catch (error) {
       status.textContent = error.message;
       cancel.disabled = false;
@@ -568,34 +800,167 @@ function lessonStatistics(lessons, options = {}) {
   return details;
 }
 
-function renderGradebookTable(model, edit, context) {
+// The journal stays in memory. Change the visible slice without reading or writing the portal.
+let resizeJournal;
+window.addEventListener("resize", () => resizeJournal?.());
+
+function journalPager(name, label, previous, next, onPage) {
+  const group = create("div", "journal-pager " + name);
+  const select = create("select");
+  select.setAttribute("aria-label", label);
+  const arrow = (direction, title, step) => {
+    const button = create("button", "icon-button");
+    button.type = "button";
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.append(icon(direction));
+    button.onclick = () => onPage(select.selectedIndex + step);
+    return button;
+  };
+  const back = arrow("left", previous, -1);
+  const forward = arrow("right", next, 1);
+  select.onchange = () => onPage(select.selectedIndex);
+  group.append(back, select, forward);
+  return {
+    group,
+    update(count, size, index, rangeLabel) {
+      group.hidden = count <= size;
+      if (group.hidden) return;
+      const options = [];
+      for (let first = 0; first < count; first += size) {
+        const last = Math.min(first + size, count) - 1;
+        options.push(new Option(rangeLabel(first, last), String(first)));
+      }
+      select.replaceChildren(...options);
+      select.selectedIndex = Math.floor(index / size);
+      back.disabled = select.selectedIndex === 0;
+      forward.disabled = select.selectedIndex === options.length - 1;
+    },
+  };
+}
+
+function renderGradebookTable(model, edit, context, position, savedId) {
   const students = Array.isArray(model?.students) ? model.students : [];
   const lessons = Array.isArray(model?.lessons) ? [...model.lessons] : [];
   if (!students.length || !lessons.length) return null;
-
   lessons.sort((left, right) => {
-    const byDate = String(left.date || "").localeCompare(String(right.date || ""));
+    const byDate = day(left).localeCompare(day(right));
     if (byDate) return byDate;
     return Number(left.scheduleLessonId || left.id || 0) - Number(right.scheduleLessonId || right.id || 0);
   });
 
+  // Availability and duplicate dates depend on the entire journal, including hidden pages.
+  const availableKeys = new Set(availableSlots(lessons, null).map(slot => slot.key));
+  const dates = lessons.map(day);
+  const format = new Intl.DateTimeFormat("ru-RU", {day: "2-digit", month: "2-digit"});
+  let ordinal = 0;
+  const labels = dates.map((value, i) => {
+    const date = new Date(value + "T12:00:00");
+    if (!Number.isFinite(date.valueOf())) return "Дата";
+    ordinal = dates[i - 1] === value ? ordinal + 1 : 1;
+    const suffix = ordinal > 1 || dates[i + 1] === value ? " №" + ordinal : "";
+    return format.format(date) + suffix;
+  });
+
+  let row = Math.max(0, students.findIndex(s => s.id != null && String(s.id) === position?.student));
+  let column = savedId ? lessons.findIndex(l => String(l.id) === String(savedId)) : -1;
+  if (column < 0 && position) column = lessons.findIndex(l => lessonKey(l) === position.lesson);
+  if (column < 0) {
+    const target = context.pairDate || toIsoDate(new Date());
+    column = dates.findIndex(date => date >= target);
+    if (column < 0) column = dates.length - 1;
+  }
   const wrapper = create("div", "gradebook-table-wrap");
-  wrapper.tabIndex = 0;
-  wrapper.setAttribute("role", "region");
-  wrapper.setAttribute("aria-label", "Таблица успеваемости, прокрутка по датам");
+  const controls = create("div", "journal-pages");
   const table = create("table", "gradebook-table");
+  table.setAttribute("aria-label", "Успеваемость");
+  let rows = 0, columns = 0;
+  const datePager = journalPager("date-pages", "Даты занятий", "Предыдущие занятия", "Следующие занятия", page => {
+    quick?.clear();
+    column = page * columns;
+    draw();
+  });
+  const studentPager = journalPager("student-pages", "Студенты", "Предыдущие студенты", "Следующие студенты", page => {
+    quick?.clear();
+    row = page * rows;
+    draw();
+  });
+  controls.append(datePager.group, studentPager.group);
+  wrapper.append(controls, table);
+  const quick = context.editable ? quickEntry({
+    tools: context.tools, wrapper, table, students, lessons, labels, context,
+    locate(student, lesson) {
+      const next = students.indexOf(student);
+      const target = lessons.indexOf(lesson);
+      const pageChanged = Math.floor(next / rows) !== Math.floor(row / rows) ||
+        Math.floor(target / columns) !== Math.floor(column / columns);
+      row = next;
+      column = target;
+      if (pageChanged) draw();
+      wrapper.dataset.student = student.id;
+      wrapper.dataset.lesson = lessonKey(lesson);
+      return table.tBodies[0].rows[row % rows].cells[1 + column % columns].querySelector(".edit-mark");
+    },
+  }) : null;
+
+  function draw() {
+    const first = Math.floor(column / columns) * columns;
+    const start = Math.floor(row / rows) * rows;
+    wrapper.dataset.student = students[row].id ?? "";
+    wrapper.dataset.lesson = lessonKey(lessons[column]);
+    datePager.update(lessons.length, columns, column, (a, b) =>
+      a === b ? labels[a] : labels[a] + " – " + labels[b]);
+    studentPager.update(students.length, rows, row, (a, b) =>
+      "Студенты " + (a + 1) + (a === b ? "" : "–" + (b + 1)) + " из " + students.length);
+    controls.hidden = datePager.group.hidden && studentPager.group.hidden;
+    const visibleLessons = lessons.slice(first, first + columns);
+    const visibleStudents = students.slice(start, start + rows);
+    table.replaceChildren();
+    fillGradebook(table, visibleStudents, visibleLessons, labels.slice(first, first + columns),
+      availableKeys, context, edit && ((student, lesson) => {
+        row = start + visibleStudents.indexOf(student);
+        column = first + visibleLessons.indexOf(lesson);
+        wrapper.dataset.student = student.id ?? "";
+        wrapper.dataset.lesson = lessonKey(lesson);
+        if (!quick?.pick(student, lesson)) edit(student, lesson);
+      }));
+    if (savedId) {
+      const issued = Array.from(table.querySelectorAll(".lesson-column")).find(th => th.dataset.lessonId === String(savedId));
+      issued?.classList.add("issued-column");
+    }
+  }
+
+  function layout() {
+    if (!wrapper.isConnected || !wrapper.clientWidth) return;
+    const styles = getComputedStyle(wrapper);
+    const fixedWidth = parseFloat(styles.getPropertyValue("--student-width")) + parseFloat(styles.getPropertyValue("--average-width"));
+    const nextColumns = Math.max(1, Math.floor((wrapper.clientWidth - fixedWidth) / 76));
+    const mobile = window.matchMedia("(max-width: 759px)").matches;
+    const nextRows = mobile
+      ? Math.max(4, Math.floor((window.innerHeight - 420) / 72))
+      : Math.max(4, Math.floor((window.innerHeight - 408) / 52));
+    if (rows === nextRows && columns === nextColumns) return;
+    rows = nextRows;
+    columns = nextColumns;
+    draw();
+    quick?.highlight();
+  }
+  return {wrapper, layout, quick};
+}
+
+function fillGradebook(table, students, lessons, labels, availableKeys, context, edit) {
   const head = document.createElement("thead");
   const headerRow = document.createElement("tr");
   const studentHeader = create("th", "student-column", "Студент");
   studentHeader.scope = "col";
   headerRow.append(studentHeader);
-  const availableKeys = new Set(availableSlots(lessons,null).map(x=>x.key));
-  for (const lesson of lessons) {
+  const today = toIsoDate(new Date());
+  for (const [index, lesson] of lessons.entries()) {
     const cell = document.createElement("th");
     cell.scope = "col";
     cell.className = "lesson-column";
-    const date = lesson.date ? new Date(`${String(lesson.date).slice(0, 10)}T12:00:00`) : null;
-    cell.append(create("span", "lesson-date", date && Number.isFinite(date.valueOf()) ? new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit" }).format(date) : "Дата"));
+    cell.append(create("span", "lesson-date", labels[index]));
+    if (context.pairDate && day(lesson) === context.pairDate) cell.classList.add("pair-column");
 
     const taskNames = Array.isArray(lesson.tasks) ? lesson.tasks.map((task) => task.topic || task.name || task.title).filter(Boolean) : [];
     const title = taskNames.join(" · ") || lesson.topic || lesson.name || "";
@@ -604,7 +969,10 @@ function renderGradebookTable(model, edit, context) {
     if (context.ids && availableKeys.has(lessonKey(lesson))) {
       const plus=create("button","ktp-plus");
       plus.append(icon("plus"));
-      plus.title="Выдать занятие на " + day(lesson);
+      const missing = day(lesson) < today && !lesson.topic &&
+        !Object.values(lesson.plannedLessons || {}).some(hours => hours > 0);
+      plus.classList.toggle("missing-topic", missing);
+      plus.title = (missing ? "Тема КТП не указана. " : "") + "Выдать занятие на " + day(lesson);
       plus.setAttribute("aria-label",plus.title);
       plus.onclick=()=>{
         issueLessonDialog(context.model, context.ids, context.refresh, day(lesson), null, lessonKey(lesson));
@@ -637,7 +1005,7 @@ function renderGradebookTable(model, edit, context) {
       const set = lesson.markSets?.[student.id] || lesson.markSets?.[String(student.id)] || {};
       const markValues = Object.values(set.marks || {}).filter((mark) => mark && mark.value !== null && mark.value !== undefined && String(mark.value) !== "");
       if (set.absenceType) {
-        const absence = create("span", "mark-badge absence-badge", absenceLabel(set.absenceType));
+        const absence = create("span", "mark-badge " + absenceClass(set.absenceType), absenceLabel(set.absenceType));
         if (set.absenceReason) absence.title = String(set.absenceReason);
         cell.append(absence);
       }
@@ -647,11 +1015,11 @@ function renderGradebookTable(model, edit, context) {
       }
       if (!cell.childNodes.length) cell.append(create("span", "mark-empty", "—"));
       const date = String(lesson.date).slice(0,10);
-      if (edit && lesson.id && student.id &&
-          (student.startDate === null || (student.startDate && date >= String(student.startDate).slice(0,10))) && (!student.endDate || date < String(student.endDate).slice(0,10)) &&
-          (lesson.markSets == null || typeof lesson.markSets === "object") && (lesson.tasks || []).every(t => Number.isSafeInteger(t.id) && t.id > 0)) {
+      if (edit && canEditCell(student, lesson)) {
         const button = create("button", "edit-mark");
         button.setAttribute("aria-label", `Изменить оценку: ${displayName(student)}, ${date}`);
+        const values = Array.from(cell.querySelectorAll(".mark-badge"), badge => badge.textContent);
+        button.setAttribute("aria-description", values.join(", ") || "Нет отметок");
         button.append(...Array.from(cell.childNodes), icon("edit"));
         button.onclick = () => edit(student, lesson);
         cell.append(button);
@@ -663,8 +1031,6 @@ function renderGradebookTable(model, edit, context) {
     body.append(row);
   }
   table.append(body);
-  wrapper.append(table);
-  return wrapper;
 }
 
 function planKey(ids, activity) {
@@ -886,16 +1252,14 @@ function formatHours(value) {
   return Number(value).toLocaleString("ru-RU", {maximumFractionDigits: 1});
 }
 
+function resetJournalControls() {
+  resizeJournal = null;
+  journalPanel.querySelector(".journal-issue")?.remove();
+  journalPanel.querySelector(".read-only-badge").hidden = true;
+}
+
 function renderIssueAction(model, ids, refresh, pairDate) {
-  const heading = journalPanel.querySelector(".journal-heading");
-  if (!heading) return;
-  let actions = heading.querySelector(".journal-heading-actions");
-  if (!actions) {
-    actions = create("div", "journal-heading-actions");
-    const badge = heading.querySelector(".read-only-badge");
-    if (badge) { badge.replaceWith(actions); actions.append(badge); }
-    else heading.append(actions);
-  }
+  const actions = journalPanel.querySelector(".journal-heading-actions");
   actions.querySelector(".journal-issue")?.remove();
   if (!ids) return;
   const issue = create("button", "primary-button journal-issue", "Выдать тему КТП");
@@ -1277,12 +1641,57 @@ function renderSchedule(raw, from, to) {
     if (date === today) card.classList.add("today");
     const heading = create("div", "day-heading");
     const weekday=create("strong","day-weekday",dateObject.toLocaleDateString("ru-RU",{weekday:"short"}));
-    heading.append(weekday,create("time","day-date",date.split("-").reverse().join(".")));
+    const dateLabel = create("time", "day-date", date.split("-").reverse().join("."));
+    dateLabel.dateTime = date;
+    heading.append(weekday, dateLabel);
     if (date === today) heading.append(create("span", "day-today", "Сегодня"));
     card.append(heading, renderScheduleLessons(byDate.get(date), date));
     week.append(card);
   }
   scheduleContent.append(grid);
+}
+
+function clockMinute(value) {
+  const match = /^(\d{1,2}):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?$/.exec(String(value ?? ""));
+  if (!match || Number(match[1]) > 23) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function updateLessonClock(card, today, minute) {
+  const {date, start, end} = card.dataset;
+  const active = date === today && minute >= Number(start) && minute < Number(end);
+  card.classList.toggle("current-lesson", active);
+  const label = card.querySelector(".lesson-live");
+  label.hidden = !active;
+  if (active) {
+    card.setAttribute("aria-current", "time");
+    label.textContent = "Идёт пара · ещё " + (Number(end) - minute) + "\u00a0мин";
+  } else {
+    card.removeAttribute("aria-current");
+  }
+}
+
+// One clock for both views. The portal gives local wall times, like the timetable dates.
+let clockTimer;
+function syncLessonClocks() {
+  clearTimeout(clockTimer);
+  if (document.hidden) return;
+  const now = new Date();
+  const today = toIsoDate(now);
+  const minute = now.getHours() * 60 + now.getMinutes();
+  for (const card of workspace.querySelectorAll(".lesson-card[data-start]")) {
+    updateLessonClock(card, today, minute);
+  }
+  for (const card of scheduleContent.querySelectorAll(".day-card")) {
+    const current = card.querySelector("time").dateTime === today;
+    if (card.classList.contains("today") === current) continue;
+    card.classList.toggle("today", current);
+    if (current) card.querySelector(".day-heading").append(create("span", "day-today", "Сегодня"));
+    else card.querySelector(".day-today")?.remove();
+  }
+  if (!workspace.hidden && !document.querySelector("#home").hidden && appliedTeacher &&
+      todayContent.dataset.day !== today) void loadToday();
+  clockTimer = setTimeout(syncLessonClocks, 60000 - (now.getTime() % 60000));
 }
 
 function renderScheduleLessons(entry, date, detailed = false) {
@@ -1301,6 +1710,8 @@ function renderScheduleLessons(entry, date, detailed = false) {
   if (!lessonRows.length) {
     body.append(create("p", "day-empty", entry?.isHoliday ? "Выходной" : "Нет занятий"));
   }
+  const now = new Date();
+  const today = toIsoDate(now);
   for (const { event, lesson } of lessonRows) {
     const group = lesson.studentGroup || lesson.group;
     const subject = lesson.scheduleSubject || lesson.subject;
@@ -1310,7 +1721,16 @@ function renderScheduleLessons(entry, date, detailed = false) {
     button.type = "button";
     button.disabled = !(groupId && subjectId);
     const times = [event.startTime, event.endTime].filter(Boolean).map((value) => String(value).slice(0, 5)).join("–");
-    button.append(create("span", "lesson-time", times || (event.ring ? `Пара ${event.ring}` : "Занятие")));
+    const clock = create("span", "lesson-clock");
+    clock.append(create("span", "lesson-time", times || (event.ring ? "Пара " + event.ring : "Занятие")));
+    button.append(clock);
+    const start = clockMinute(event.startTime);
+    const end = clockMinute(event.endTime);
+    if (start !== null && end !== null && start < end) {
+      Object.assign(button.dataset, {date, start, end});
+      clock.append(create("span", "lesson-live"));
+      updateLessonClock(button, today, now.getHours() * 60 + now.getMinutes());
+    }
     button.append(create("span", "lesson-name", displayName(subject, "Предмет не указан")));
     const groupLabel = group?.name || group?.code || "Группа не указана";
     const room = roomName(lesson.classroom || lesson.room);
@@ -1321,7 +1741,19 @@ function renderScheduleLessons(entry, date, detailed = false) {
       if (lesson.subgroup?.name) details.push(lesson.subgroup.name);
       if (lesson.lessonType?.name) details.push(lesson.lessonType.name);
     }
-    button.append(create("span", "lesson-meta", details.filter(Boolean).join(" · ")));
+    const meta = create("span", "lesson-meta");
+    if (detailed) {
+      for (const [index, detail] of details.entries()) {
+        if (!detail) continue;
+        const part = create("span", "lesson-detail");
+        if (index < 2) part.append(icon(index === 0 ? "group" : "pin"));
+        part.append(detail);
+        meta.append(part);
+      }
+    } else {
+      meta.textContent = details.filter(Boolean).join(" · ");
+    }
+    button.append(meta);
     if (groupId && subjectId) {
       const action = create("span", "lesson-action", "Открыть журнал");
       action.append(icon("forward"));
@@ -1370,7 +1802,7 @@ async function loadToday() {
   });
   if (appliedTeacher) {
     const teacher = [...teacherSelect.options].find(option => option.value === appliedTeacher);
-    if (teacher) document.querySelector("#today-date").append(" · " + teacher.text);
+    if (teacher) document.querySelector("#today-date").append(create("span", "today-teacher", teacher.text));
   }
   if (!appliedTeacher) {
     todayContent.replaceChildren(create("div", "empty", "Выберите преподавателя в расписании."));
@@ -1506,6 +1938,7 @@ function showWorkspace() {
   workspace.hidden = false;
   workspaceNav.hidden = false;
   document.querySelector("#logout").hidden = document.documentElement.hasAttribute("data-preview");
+  document.querySelector(".topbar").hidden = false;
   setConnection(true);
   if (location.hash) showSection(location.hash);
   void loadTeachers();
@@ -1538,7 +1971,7 @@ function showSection(hash) {
   if (hash === "#journal-panel" && !refreshJournal.hidden) {
     const returning = journalPanel.hidden;
     goToSection("journal-panel", document.querySelector("#journal-title"));
-    if (returning) refreshJournal.click();
+    if (returning) { resizeJournal?.(); refreshJournal.click(); }
   } else if (hash === "#gradebook" || hash === "#journal-panel") {
     goToSection("gradebook", document.querySelector("#catalog-title"));
   } else if (hash === "#schedule") {
@@ -1555,10 +1988,9 @@ document.addEventListener("click", event => {
   event.preventDefault();
   showSection(link.hash);
 });
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && !workspace.hidden && !document.querySelector("#home").hidden &&
-      appliedTeacher && todayContent.dataset.day !== toIsoDate(new Date())) void loadToday();
-});
+document.addEventListener("visibilitychange", syncLessonClocks);
+window.addEventListener("pageshow", syncLessonClocks);
+syncLessonClocks();
 window.addEventListener("popstate", () => {
   if (!workspace.hidden) showSection(location.hash || "#home");
 });
@@ -1603,7 +2035,7 @@ try {
   if (session.authenticated) showWorkspace();
   else {
     loginView.hidden = false;
-    setConnection(false);
+    document.querySelector(".topbar").hidden = true;
   }
 } catch {
   loginView.hidden = false;

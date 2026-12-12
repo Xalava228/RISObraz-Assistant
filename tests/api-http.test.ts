@@ -89,3 +89,220 @@ test("Свободная суббота показывает все пары п�
     assert.equal(calls,1);
   } finally {await browser.close()}
 }));
+
+test("В обеих темах НП и двойка красные, УП и остальные оценки различимы", {timeout: 20000}, () => withServer(true, async base => {
+  const browser = await chromium.launch({channel: "chromium"});
+  try {
+    const page = await browser.newPage();
+    await page.route("**/api/gradebook/entries/4/subjects/2", route => route.fulfill({json: {
+      students: [{id: 1, name: "Учебный студент"}],
+      lessons: [{
+        id: 5, date: "2026-12-01",
+        markSets: {1: {absenceType: "IsAbsentByNotValidReason", marks: {
+          1: {value: "Two"}, 2: {value: "Three"}, 3: {value: "Four"}, 4: {value: "Five"}
+        }}}
+      }, {
+        id: 6, date: "2026-12-02", markSets: {1: {absenceType: "IsAbsentByValidReason"}}
+      }, {
+        id: 7, date: "2026-12-03", markSets: {1: {absenceType: "unexcused"}}
+      }]
+    }}));
+    await page.goto(base);
+    await page.locator("#today-content .lesson-card").first().click();
+    const badges = page.locator(".gradebook-table .mark-badge");
+    await expect(badges).toHaveText(["НП", "2", "3", "4", "5", "УП", "НП"]);
+    for (const theme of ["dark", "light"]) {
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      const colors = await badges.evaluateAll(nodes => nodes.map(node => {
+        const {color, backgroundColor} = getComputedStyle(node);
+        return {color, backgroundColor};
+      }));
+      assert.deepEqual(colors[0], colors[1]);
+      assert.deepEqual(colors[6], colors[1]);
+      assert.equal(new Set(colors.map(item => item.backgroundColor)).size, 5);
+      const [red, green, blue] = colors[0].color.match(/\d+/g)!.map(Number);
+      assert.ok(red > green && red > blue);
+      if (theme === "dark") await page.locator("#theme-toggle").click();
+    }
+  } finally { await browser.close(); }
+}));
+
+test("Длинный журнал открывается на дате пары и сохраняет страницу после оценки и обновления", {timeout: 30000}, () => withServer(true, async base => {
+  const browser = await chromium.launch({channel: "chromium"});
+  try {
+    const page = await browser.newPage({viewport: {width: 390, height: 844}});
+    const subject = {id: 2, name: "Графика", editable: true, isAttendanceEditable: true};
+    const group = {id: 1, name: "351"};
+    const date = (n: number) => "2026-12-" + String(n).padStart(2, "0");
+    const students = Array.from({length: 32}, (_, i) => ({
+      id: i + 1, number: i + 1, name: "Студент " + (i + 1) + " Александрович", startDate: null, averageScore: 4.25,
+    }));
+    const lessons = Array.from({length: 28}, (_, i) => ({
+      id: i + 1, date: date(i + 1), duration: 2, tasks: [{id: 11, topic: "Практика"}],
+      markSets: {} as Record<string, unknown>,
+    }));
+    const journal = {students, lessons, workingProgram: {isApproved: true, topics: []}};
+    let reads = 0, writes = 0;
+    await page.route("**/api/schedule/timetable?*", route => route.fulfill({json: {
+      days: [{date: date(12), lessons: [{lessons: [{studentGroup: group, scheduleSubject: subject}]}]}],
+    }}));
+    await page.route("**/api/gradebook/groups/1/entries", route => route.fulfill({json: [
+      {id: 4, startDate: date(1), endDate: date(31), scheduleSubjects: [subject]},
+    ]}));
+    await page.route("**/api/gradebook/entries/4/subjects/2", route => {
+      reads++;
+      return route.fulfill({json: journal});
+    });
+    await page.route("**/api/gradebook/grade?journal=1", route => {
+      const body = route.request().postDataJSON();
+      writes++;
+      assert.deepEqual([body.student, body.lesson, body.date, body.value], [32, 28, date(28), "Five"]);
+      lessons[27].markSets[32] = {marks: {11: {value: "Five"}}};
+      return route.fulfill({json: {verified: true, journal}});
+    });
+    await page.goto(base + "/#schedule");
+    await page.locator("#schedule .lesson-card").first().click();
+    await expect(page.locator(".pair-column")).toContainText("12.12");
+    const dates = page.locator(".date-pages select");
+    const names = page.locator(".student-pages select");
+    await page.getByRole("button", {name: "Предыдущие занятия"}).click();
+    await expect(page.locator(".pair-column")).toHaveCount(0);
+    await page.getByRole("button", {name: "Следующие занятия"}).click();
+    await expect(page.locator(".pair-column")).toContainText("12.12");
+    await page.getByRole("button", {name: "Следующие студенты"}).click();
+    await expect(page.locator(".student-fullname").first()).not.toContainText("Студент 1 ");
+    await dates.selectOption({index: await dates.locator("option").count() - 1});
+    await names.selectOption({index: await names.locator("option").count() - 1});
+    assert.equal(reads, 1);
+    await page.locator(".edit-mark").last().click();
+    await page.getByLabel("Новая оценка").selectOption("Five");
+    await page.getByRole("button", {name: "Сохранить в RISОбраз"}).click();
+    await expect(page.locator(".edit-mark").last()).toContainText("5");
+    assert.equal(writes, 1);
+    await page.locator("#refresh-journal").click();
+    await expect.poll(() => reads).toBe(2);
+    for (const [width, height] of [[320, 700], [768, 1024], [1366, 768], [1920, 1080]]) {
+      await page.setViewportSize({width, height});
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(page.locator(".lesson-date").last()).toHaveText("28.12");
+      await expect(page.locator(".student-fullname").last()).toContainText("Студент 32 ");
+      await expect(page.locator(".edit-mark").last()).toContainText("5");
+      assert.ok(await page.locator(".gradebook-table-wrap").evaluate(el =>
+        el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1 &&
+        document.documentElement.scrollWidth <= window.innerWidth));
+    }
+    assert.equal(reads, 2);
+  } finally { await browser.close(); }
+}));
+
+test("Текущая пара подсвечена с минуты начала до окончания в обоих расписаниях", {timeout: 20000}, () => withServer(true, async base => {
+  const browser = await chromium.launch({channel: "chromium"});
+  try {
+    const page = await browser.newPage();
+    await page.clock.install({time: new Date(2026, 11, 12, 9, 19, 10)});
+    let reads = 0;
+    const lessons = [{scheduleSubject: {id: 2, name: "Графика"}, studentGroup: {id: 1, name: "351"}}];
+    const events = [{startTime: "09:20:00", endTime: "10:30:00", lessons}, {startTime: "09:20", lessons}];
+    await page.route("**/api/schedule/timetable?*", route => {
+      reads++;
+      return route.fulfill({json: {days: ["2026-12-12", "2026-12-13"].map(date => ({date, lessons: events}))}});
+    });
+    await page.goto(base);
+    await expect(page.locator("#today-content .lesson-card")).toHaveCount(2);
+    await page.locator('a[href="#schedule"]').click();
+    await expect(page.locator("#schedule .lesson-card")).toHaveCount(4);
+    const current = page.locator('.lesson-card[aria-current="time"]');
+    await expect(current).toHaveCount(0);
+    await page.clock.fastForward(60000);
+    await expect(current).toHaveCount(2);
+    await expect(page.locator("#today-content .current-lesson")).toContainText("70 мин");
+    await page.clock.fastForward(69 * 60000);
+    await expect(page.locator("#schedule .current-lesson")).toContainText("1 мин");
+    await page.clock.fastForward(60000);
+    await expect(current).toHaveCount(0);
+    assert.equal(reads, 1);
+  } finally { await browser.close(); }
+}));
+
+test("Быстрый ввод ждёт сверку, пропускает занятые ячейки и переходит на следующую страницу", {timeout: 25000}, () => withServer(true, async base => {
+  const browser = await chromium.launch({channel: "chromium"});
+  try {
+    const page = await browser.newPage({viewport: {width: 390, height: 760}});
+    const subject = {id: 2, name: "Графика", editable: true};
+    const students = Array.from({length: 7}, (_, i) => ({
+      id: i + 1, name: "Студент " + (i + 1), startDate: i === 3 ? "2027-01-01" : null,
+    }));
+    const markSets: Record<number, unknown> = {
+      2: {marks: {11: {value: "Four"}}},
+      3: {absenceType: "IsAbsentByNotValidReason"},
+      7: {marks: {11: {value: "Two"}}},
+    };
+    const tasks = [{id: 11, topic: "Графика"}];
+    const journal = {students, lessons: [
+      {id: 21, date: "2026-12-12", duration: 2, tasks, markSets},
+      {id: 22, date: "2026-12-12", duration: 2, tasks: [...tasks, {id: 12, topic: "Макет"}], markSets: {}},
+    ]};
+    await page.route("**/api/gradebook/groups/1/entries", route => route.fulfill({json: [
+      {id: 4, startDate: "2000-01-01", endDate: "2099-12-31", scheduleSubjects: [subject]},
+    ]}));
+    await page.route("**/api/gradebook/entries/4/subjects/2", route => route.fulfill({json: journal}));
+    const writes: unknown[] = [];
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/gradebook/grade?journal=1", async route => {
+      const body = route.request().postDataJSON();
+      writes.push([body.student, body.lesson, body.task, body.title, body.value, body.expected]);
+      if (writes.length === 1) await pending;
+      if (body.lesson === 22) return route.fulfill({json: {verified: false}});
+      markSets[body.student] = {marks: {11: {value: body.value}}};
+      return route.fulfill({json: {verified: true, journal}});
+    });
+    await page.goto(base);
+    await page.locator("#today-content .lesson-card").first().click();
+    const toggle = page.locator(".quick-toggle");
+    const cursor = page.locator(".quick-selected");
+    await toggle.click();
+    await page.locator(".edit-mark").first().click();
+    await expect(cursor).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(cursor).toHaveAccessibleName(/Студент 5/);
+    await page.keyboard.press("ArrowUp");
+    await expect(cursor).toHaveAccessibleName(/Студент 1/);
+    await page.keyboard.press("5");
+    await expect.poll(() => writes.length).toBe(1);
+    await page.keyboard.press("4");
+    await expect(cursor).toHaveAccessibleName(/Студент 1/);
+    release();
+    await expect(cursor).toHaveAccessibleName(/Студент 5/);
+    await expect(cursor).toBeFocused();
+    await cursor.dispatchEvent("keydown", {key: "5", repeat: true});
+    await page.getByRole("button", {name: "Поставить 4"}).click();
+    await expect(cursor).toHaveAccessibleName(/Студент 6/);
+    await page.getByRole("button", {name: "Пропустить"}).click();
+    await expect(cursor).toHaveCount(0);
+    await expect(page.locator(".quick-info")).toContainText("До конца списка");
+    await page.locator(".edit-mark").first().click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.getByRole("button", {name: "Отмена"}).click();
+    await page.locator(".edit-mark").nth(2).click();
+    await page.keyboard.press("Escape");
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    assert.deepEqual(writes, [[1,21,11,"Графика","Five",null], [5,21,11,"Графика","Four",null]]);
+
+    await toggle.click();
+    await page.locator(".edit-mark").nth(1).click();
+    const assignment = page.getByLabel("Задание для быстрого ввода");
+    await expect(assignment).toHaveValue("");
+    await expect(page.locator(".quick-pad")).toBeHidden();
+    await assignment.selectOption("12");
+    await page.keyboard.press("3");
+    await expect(page.locator(".quick-error")).toContainText("Сохранение не подтверждено");
+    await page.keyboard.press("2");
+    assert.deepEqual(writes[2], [5,22,12,"Макет","Three",null]);
+    assert.equal(writes.length, 3);
+    await page.getByRole("button", {name: "Перечитать журнал"}).click();
+    await expect(toggle).toBeEnabled();
+    await expect(page.locator(".quick-bar")).toBeHidden();
+    await expect(page.locator(".edit-mark").first()).toContainText("4");
+  } finally { await browser.close(); }
+}));

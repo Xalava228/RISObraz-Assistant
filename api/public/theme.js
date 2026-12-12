@@ -4,7 +4,7 @@
   function apply(value) {
     const light = value === "light";
     root.dataset.theme = light ? "light" : "dark";
-    document.querySelector('meta[name="theme-color"]').content = light ? "#f3f5f9" : "#101318";
+    document.querySelector('meta[name="theme-color"]').content = light ? "#f2f5fa" : "#101620";
     const button = document.getElementById("theme-toggle");
     if (button) {
       button.querySelector("span").textContent = light ? "Тёмная тема" : "Светлая тема";
