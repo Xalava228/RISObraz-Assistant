@@ -11,14 +11,14 @@ export function workspaceFrame(
   const shell = el("div", "", "shell wrap"),
     sidebar = el("aside", "", "sidebar"),
     brand = el("div", "", "brand"),
-    mark = el("span", "РИС", "brand-mark"),
+    mark = el("span", "", "brand-mark"),
     wordmark = el("div", "", "brand-wordmark"),
     main = el("div", "", "workspace"),
     topbar = el("header", "", "topbar"),
     crumb = el("div", "", "breadcrumb"),
     page = el("main", "", "page");
   mark.setAttribute("aria-hidden", "true");
-  wordmark.append(el("strong", "RISОбраз"), el("small", "Assistant"));
+  wordmark.append(el("strong", "Парограф"), el("small", "Помощник"));
   brand.append(mark, wordmark);
   const sectionName =
     section === "schedule"
@@ -31,7 +31,7 @@ export function workspaceFrame(
     el("div", "Рабочее", "nav-label"),
     navigation(section),
   );
-  crumb.append(el("span", "RISОбраз"), el("strong", sectionName));
+  crumb.append(el("span", "Парограф"), el("strong", sectionName));
   const leave = button("Оригинальный интерфейс", close);
   leave.className = "portal-return";
   topbar.append(crumb, leave);

@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "RISОбраз Assistant",
-  "description": "Расписание, журнал успеваемости и каталог учебных групп RISОбраз.",
+  "name": "Парограф",
+  "description": "Расписание, журнал успеваемости и каталог учебных групп для системы «Сетевой город. Образование».",
   "version": "0.6.0",
   "action": {
-    "default_title": "Моё расписание RISОбраз"
+    "default_title": "Парограф · Моё расписание"
   },
   "background": {
     "service_worker": "worker.js"

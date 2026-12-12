@@ -59,13 +59,13 @@ function render() {
     host?.shadowRoot?.querySelector("button")?.focus();
   };
   if (original) {
-    const launcher = button("RISОбраз Assistant", toggle);
+    const launcher = button("Парограф", toggle);
     launcher.style.cssText =
       "position:fixed;bottom:16px;right:16px;z-index:2147483646;background:#174d46;color:white;padding:10px 16px;border:0;border-radius:8px;cursor:pointer";
     root.append(launcher);
   } else {
     const dialog = document.createElement("dialog");
-    dialog.setAttribute("aria-label", "RISОбраз Assistant");
+    dialog.setAttribute("aria-label", "Парограф");
     dialog.style.cssText =
       "border:0;padding:0;max-width:none;max-height:none;width:100%;height:100%;margin:0";
     root.append(dialog);

@@ -32,9 +32,9 @@ async function localStatus() {
     console.log(`Сервер на порту ${port} работает ${Math.floor(data.uptimeSeconds / 60)} мин, ${mode}.`);
     const { responses, failures, throttled, invalid, unconfirmed } = counts;
     if (responses + failures + throttled + invalid === 0) {
-      console.log("За последние 5 минут запросов к РИСОбраз не было. Доступность портала неизвестна.");
+      console.log("За последние 5 минут запросов к порталу не было. Доступность портала неизвестна.");
     } else {
-      console.log(`РИСОбраз за 5 мин · обычных ответов ${responses} · сбоев связи или сервера ${failures} · ограничений ${throttled} · ошибок формата ${invalid}`);
+      console.log(`Портал за 5 мин · обычных ответов ${responses} · сбоев связи или сервера ${failures} · ограничений ${throttled} · ошибок формата ${invalid}`);
     }
     if (unconfirmed) console.log(`Нет подтверждения для ${unconfirmed} операций. Перечитайте журнал перед повторной записью.`);
     if (failures || throttled || invalid || unconfirmed) process.exitCode = 1;

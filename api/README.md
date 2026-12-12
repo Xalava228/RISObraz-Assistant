@@ -1,6 +1,6 @@
-# RISОбраз Assistant API prototype
+# Парограф API prototype
 
-This is a separate local website and API client. It does not depend on the Chrome extension or a third-party RISОбраз library. The portal transport uses Node.js built-ins and the platform `fetch` implementation. Login applies the same SHA-256 plus Base64 transformation used by the portal's public frontend source.
+This is a separate local website and API client. It does not depend on the Chrome extension or a third-party portal library. The portal transport uses Node.js built-ins and the platform `fetch` implementation. Login applies the same SHA-256 plus Base64 transformation used by the portal's public frontend source.
 
 ## Run
 

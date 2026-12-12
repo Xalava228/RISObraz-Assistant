@@ -1,6 +1,6 @@
-# RISОбраз Assistant в Vivaldi для Android
+# Парограф в Vivaldi для Android
 
-Проверяемый вариант мобильной установки: использовать текущую сборку расширения в Vivaldi для Android. Vivaldi поддерживает Chrome-расширения и загрузку локальной распакованной папки. Установка расширения не требует отдельной интеграции с сервером RISОбраз, но работу конкретно этой версии на телефоне нужно подтвердить.
+Проверяемый вариант мобильной установки: использовать текущую сборку расширения в Vivaldi для Android. Vivaldi поддерживает Chrome-расширения и загрузку локальной распакованной папки. Установка расширения не требует отдельной интеграции с сервером портала, но работу конкретно этой версии на телефоне нужно подтвердить.
 
 ## Сборка
 
@@ -8,7 +8,7 @@
 
 ```powershell
 npm run build
-Compress-Archive -Path dist\* -DestinationPath output\RISObraz-Assistant-Vivaldi-Android.zip -Force
+Compress-Archive -Path dist\* -DestinationPath output\Parograf-Vivaldi-Android.zip -Force
 ```
 
 Архив содержит собранное расширение; после распаковки `manifest.json` должен находиться в корне выбранной папки.
@@ -16,7 +16,7 @@ Compress-Archive -Path dist\* -DestinationPath output\RISObraz-Assistant-Vivaldi
 ## Установка на Android
 
 1. Установить или обновить Vivaldi для Android до версии с поддержкой расширений.
-2. Передать ZIP на телефон и распаковать его в папку, например `Download/RISObraz-Assistant`.
+2. Передать ZIP на телефон и распаковать его в папку, например `Download/Parograf`.
 3. В Vivaldi открыть `vivaldi://extensions`.
 4. Включить Developer Mode, нажать Load unpacked и выбрать папку, где лежит `manifest.json`.
 5. Открыть `https://prof.obramur.ru/`, войти обычным способом и проверить, что расширение включено для этого сайта.
@@ -27,7 +27,7 @@ Compress-Archive -Path dist\* -DestinationPath output\RISObraz-Assistant-Vivaldi
 
 Сначала проверить без сохранения изменений:
 
-- главная страница RISОбраз открывается;
+- главная страница портала открывается;
 - собственное расписание загружается;
 - карточка занятия показывает нужные дату, группу и предмет;
 - открывается журнал той же группы и предмета;

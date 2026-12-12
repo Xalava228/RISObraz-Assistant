@@ -227,7 +227,7 @@ test("Длинный журнал открывается на дате пары 
     assert.equal(reads, 1);
     await page.locator(".edit-mark").last().click();
     await page.getByLabel("Новая оценка").selectOption("Five");
-    await page.getByRole("button", {name: "Сохранить в RISОбраз"}).click();
+    await page.getByRole("button", {name: "Сохранить в журнале"}).click();
     await expect(page.locator(".edit-mark").last()).toContainText("5");
     assert.equal(writes, 1);
     await page.locator("#refresh-journal").click();

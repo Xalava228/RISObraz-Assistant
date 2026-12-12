@@ -79,7 +79,7 @@ chrome.runtime.onConnect.addListener((port) => {
         }
         await new Promise((r) => setTimeout(r, 150));
       }
-      if (!closed) throw Error("Не удалось открыть раздел RISОбраз.");
+      if (!closed) throw Error("Не удалось открыть раздел портала.");
     } catch (e) {
       if (!closed)
         port.postMessage({

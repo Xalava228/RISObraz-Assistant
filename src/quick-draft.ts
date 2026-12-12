@@ -55,7 +55,7 @@ export async function gradeDraft(
     },
     6500,
     () =>
-      "RISОбраз не открыл форму этой ячейки. Проверьте права и дату занятия.",
+      "Портал не открыл форму этой ячейки. Проверьте права и дату занятия.",
   );
   const initial = markState(form);
   await markFields(form, fields, changed);

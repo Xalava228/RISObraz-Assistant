@@ -39,7 +39,7 @@ function icon(d: string) {
 
 export function navigation(active: Section) {
   const nav = el("nav", "", "sections");
-  nav.setAttribute("aria-label", "Разделы RISОбраз Assistant");
+  nav.setAttribute("aria-label", "Разделы Парограф");
   for (const item of items) {
     const link = el("a", "", "nav-link");
     link.href = "https://prof.obramur.ru" + item.path;

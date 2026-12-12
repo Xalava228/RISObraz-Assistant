@@ -77,7 +77,7 @@ test("Выдать занятие подбирает свободную дату
     await expect(page.getByLabel("Работа по КТП")).not.toContainText("Занятая работа");
     await expect(page.getByLabel("Часы")).toHaveValue("2");
     await expect(page.getByLabel("Срок задания")).toHaveValue("2026-12-11");
-    await expect(page.locator(".dialog-status")).toHaveText("В РИСОбраз будет выдана тема на 04.12.2026 · 2 ч.");
+    await expect(page.locator(".dialog-status")).toHaveText("В журнале будет выдана тема на 04.12.2026 · 2 ч.");
     await expect(page.getByRole("button", {name: "Подтвердить выдачу"})).toBeEnabled();
 
     await page.getByLabel("Часы").fill("3");

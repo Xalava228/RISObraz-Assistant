@@ -199,7 +199,7 @@ export class PortalClient {
   }
 
   #throttled(seconds) {
-    return new PortalError("РИСОбраз ограничил запросы. Подождите " + seconds + " с.", 429, seconds);
+    return new PortalError("Портал ограничил запросы. Подождите " + seconds + " с.", 429, seconds);
   }
 
   async #send(path, options) {
@@ -241,8 +241,8 @@ export class PortalClient {
       else void response.body?.cancel().catch(() => {});
     } catch (error) {
       if (!options.logout) diagnostics.record("failures");
-      if (error.name === "TimeoutError") throw new PortalError("РИСОбраз не ответил вовремя. Повторите позже.", 504);
-      throw new PortalError("Не удалось связаться с порталом РИСОбраз.", 502);
+      if (error.name === "TimeoutError") throw new PortalError("Портал не ответил вовремя. Повторите позже.", 504);
+      throw new PortalError("Не удалось связаться с порталом.", 502);
     }
 
     if (!options.allowUnauthenticated && !this.#authenticated) throw new PortalError("Войдите снова.", 401);
@@ -254,7 +254,7 @@ export class PortalClient {
     }
     if (response.status >= 500) {
       diagnostics.record("failures");
-      throw new PortalError("РИСОбраз временно недоступен. Повторите позже.", 502);
+      throw new PortalError("Портал временно недоступен. Повторите позже.", 502);
     }
     this.#rememberCookies(response.headers);
     let data = null;

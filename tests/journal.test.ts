@@ -176,7 +176,7 @@ test("Журнал и каталог в расширении — одинако�
     await expect(
       frame.getByRole("heading", { name: "Журнал группы X" }),
     ).toBeVisible();
-    await expect(frame.getByText("RISОбраз / Assistant")).toHaveCount(0);
+    await expect(frame.getByText("Парограф / Помощник")).toHaveCount(0);
     await expect(frame.locator(".panel-right b")).toHaveText(
       "Векторная графика",
     );

@@ -1,5 +1,5 @@
 ---
-name: RISОбраз Assistant
+name: Парограф
 description: A teacher workspace linking the weekly schedule to group journals.
 colors:
   primary: "#6251d5"
@@ -90,7 +90,7 @@ components:
     height: "39px"
 ---
 
-# Design System: RISОбраз Assistant
+# Design System: Парограф
 
 ## Overview
 
@@ -137,7 +137,7 @@ The default palette is cool and light; purple marks active navigation and action
 
 ## Layout
 
-The desktop shell pairs a permanent 244px navigation panel with a flexible workspace and 64px top bar. The seven-day schedule auto-fits columns with a 310px minimum day width. The original RISОбраз interface remains an explicit top-bar action.
+The desktop shell pairs a permanent 244px navigation panel with a flexible workspace and 64px top bar. The seven-day schedule auto-fits columns with a 310px minimum day width. The original portal interface remains an explicit top-bar action.
 
 Below 760px the navigation becomes a 72px icon rail; below 520px it narrows to 58px and the week grid becomes one column. The journal scrolls in both directions while its date headings stick to the top and student column to the left. Search and page controls stay beside compact group rows.
 

@@ -27,7 +27,7 @@ function showToast(message) {
 }
 
 function setConnection(connected) {
-  connectionLabel.textContent = connected ? (document.documentElement.hasAttribute("data-preview") ? "Демонстрационные данные" : "РИСОбраз подключён") : workspace.hidden ? "Вход в учётную запись" : "Не удалось подключиться";
+  connectionLabel.textContent = connected ? (document.documentElement.hasAttribute("data-preview") ? "Демонстрационные данные" : "Журнал подключён") : workspace.hidden ? "Вход в учётную запись" : "Не удалось подключиться";
   document.querySelector(".connection").classList.toggle("connected", connected);
 }
 
@@ -174,7 +174,7 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
     content.append(journalTools);
     const model = data?.gradebook || data?.data?.gradebook || data?.data || data;
     if (!Array.isArray(model?.students) || !Array.isArray(model?.lessons)) {
-      throw new Error("Формат журнала изменился. Для проверки откройте журнал в РИСОбраз.");
+      throw new Error("Формат журнала изменился. Для проверки откройте журнал на портале.");
     }
     const recorded = recordedLessons(model);
     content.prepend(journalHoursSummary(recorded, subject), lessonStatistics(recorded, statisticsOptions));
@@ -461,7 +461,7 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
     table.querySelector(".quick-selected")?.classList.remove("quick-selected");
     chooser.hidden = pad.hidden = true;
     name.textContent = message;
-    hint.textContent = "2–5 сразу сохраняют оценку в РИСОбраз. Esc завершает ввод.";
+    hint.textContent = "2–5 сразу сохраняют оценку на портале. Esc завершает ввод.";
   }
   function enable(active) {
     toggle.setAttribute("aria-pressed", String(active));
@@ -531,7 +531,7 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
     const direct = bar.hidden;
     const {student, lesson, task} = selected;
     busy = true;
-    hint.textContent = "Сохраняем " + markLabel(value) + " и сверяем с РИСОбразом…";
+    hint.textContent = "Сохраняем " + markLabel(value) + " и сверяем с журналом…";
     if (direct) {
       table.querySelector(".quick-selected")?.setAttribute("aria-busy", "true");
       showToast(hint.textContent);
@@ -640,7 +640,7 @@ function gradeDialog(student, lesson, ids, refresh, directGrade) {
   const status = create("p", "dialog-status");
   status.setAttribute("role","status");
   const cancel = create("button", "secondary-button", "Отмена");
-  const save = create("button", "primary-button", "Сохранить в RISОбраз");
+  const save = create("button", "primary-button", "Сохранить в журнале");
   const current = () => set?.marks?.[chooser.value]?.value;
   function updateRatingColor() {
     rating.className = !rating.value ? "" :
@@ -652,7 +652,7 @@ function gradeDialog(student, lesson, ids, refresh, directGrade) {
     reason.hidden = !att;
     rating.hidden = !chooser.options.length;
     guidance.textContent = att ? "Выберите отметку посещаемости для студента." :
-      generalTasks.has(chooser.value) ? "РИСОбраз обозначает это задание как «не предусмотрено». Здесь можно поставить оценку за занятие." :
+      generalTasks.has(chooser.value) ? "Портал обозначает это задание как «не предусмотрено». Здесь можно поставить оценку за занятие." :
       chooser.value ? "Выберите оценку за указанное задание." : "";
     guidance.hidden = !guidance.textContent;
     if (att) {
@@ -1130,7 +1130,7 @@ function planDialog(key, name, slots, changed) {
   dates.onchange = () => { save.disabled = !dates.value; };
   const cancel = create("button", "secondary-button", "Отмена");
   cancel.onclick = () => dialog.close();
-  const status = create("p", "dialog-hint", "План виден в этом браузере. Для записи в РИСОбраз нажмите «Выдать» и подтвердите выдачу.");
+  const status = create("p", "dialog-hint", "План виден в этом браузере. Для записи на портале нажмите «Выдать» и подтвердите выдачу.");
   function storePlan(slot) {
     try {
       if (slot) localStorage.setItem(key, JSON.stringify({key:slot.key, date:day(slot.l)}));
@@ -1520,7 +1520,7 @@ function issueLessonDialog(model, ids, refresh, pairDate = "", preferredWork = n
       why = "Срок задания должен быть не раньше даты занятия.";
     save.disabled = Boolean(why);
     status.classList.toggle("error", Boolean(why));
-    status.textContent = why || (slot.l.id ? "В РИСОбраз будет выдана тема" : "В РИСОбраз будет создано занятие и выдана тема") +
+    status.textContent = why || (slot.l.id ? "В журнале будет выдана тема" : "В журнале будет создано занятие и выдана тема") +
       " на " + day(slot.l).split("-").reverse().join(".") + " · " + formatHours(hours.valueAsNumber) + " ч.";
     if (why && !item && works.length) status.classList.remove("error");
   }
@@ -1576,7 +1576,7 @@ function issueLessonDialog(model, ids, refresh, pairDate = "", preferredWork = n
           try { localStorage.removeItem(key); } catch {}
         }
       }
-      showToast("Выдача подтверждена в РИСОбраз.");
+      showToast("Выдача подтверждена на портале.");
       await refresh(result.lessonId, result.journal);
     } catch (error) {
       status.textContent = error.message;

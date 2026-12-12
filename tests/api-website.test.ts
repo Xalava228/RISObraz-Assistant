@@ -127,13 +127,13 @@ test("Сайт без расширения открывает журнал се�
     await expect(attendance).not.toHaveCSS("background-color", red);
     await chooser.selectOption("15");
     await page.getByLabel("Новая оценка").selectOption("Four");
-    await expect(page.getByText("Сохранить в RISОбраз")).toBeEnabled();
+    await expect(page.getByText("Сохранить в журнале")).toBeEnabled();
     await page.getByRole("button",{name:"Отмена"}).click();
     assert.equal(writes,0);
     await expect(page.locator(".gradebook-table .mark-badge.grade-five")).toHaveCount(2);
     await page.locator(".edit-mark").first().click();
     await page.getByLabel("Новая оценка").selectOption("Four");
-    await page.getByText("Сохранить в RISОбраз").click();
+    await page.getByText("Сохранить в журнале").click();
     await expect(page.locator(".gradebook-table .mark-badge.grade-four")).toHaveText("4");
     await expect(statistics.getByLabel("Группировка")).toHaveValue("day");
     assert.equal(writes,1);

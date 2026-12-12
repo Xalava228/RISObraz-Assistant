@@ -195,12 +195,12 @@ test("Пара из расписания открывает нужную дат�
 
     await page.getByRole("button", { name: /Оригинальный/ }).click();
     await expect(
-      page.getByRole("button", { name: "RISОбраз Assistant" }),
+      page.getByRole("button", { name: "Парограф" }),
     ).toBeVisible();
     await expect(page.locator(".timetable h2")).toHaveText(
       "Крахмалёв Богдан Романович",
     );
-    await page.getByRole("button", { name: "RISОбраз Assistant" }).click();
+    await page.getByRole("button", { name: "Парограф" }).click();
     await expect(page.locator(".card")).toHaveCount(2);
   } finally {
     await ctx.close();

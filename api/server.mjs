@@ -270,7 +270,7 @@ async function handleApi(request, response, url) {
 
   const active = currentSession(request);
   if (!active) {
-    sendJson(response, 401, { error: "Войдите в RISОбраз." });
+    sendJson(response, 401, { error: "Войдите на портал." });
     return;
   }
 
@@ -360,12 +360,12 @@ const server = createServer(async (request, response) => {
         error.retryAfter ? { "Retry-After": String(error.retryAfter) } : {});
       return;
     }
-    sendJson(response, 502, { error: "Не удалось получить ответ от RISОбраз." });
+    sendJson(response, 502, { error: "Не удалось получить ответ от портала." });
   }
 });
 
 server.listen(PORT, HOST, () => {
-  process.stdout.write(`RISОбраз API открыт на http://${HOST}:${server.address().port}\n`);
+  process.stdout.write(`Парограф API открыт на http://${HOST}:${server.address().port}\n`);
   process.stdout.write("Сессии и cookies хранятся только в памяти этого процесса.\n");
 });
 

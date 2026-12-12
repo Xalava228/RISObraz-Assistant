@@ -103,10 +103,10 @@ test("MV3 в изолированном Chrome — демо, чтение DOM, �
     await expect(p.locator(".card")).toHaveCount(1);
     await p.getByRole("button", { name: /Оригинальный/ }).click();
     await expect(
-      p.getByRole("button", { name: "RISОбраз Assistant" }),
+      p.getByRole("button", { name: "Парограф" }),
     ).toBeVisible();
     await expect(p.locator(".timetable h2")).toHaveText("Группа X");
-    await p.getByRole("button", { name: "RISОбраз Assistant" }).click();
+    await p.getByRole("button", { name: "Парограф" }).click();
     await expect(p.locator(".card")).toHaveCount(1);
     await p.evaluate(() => {
       location.hash = "/timetable";

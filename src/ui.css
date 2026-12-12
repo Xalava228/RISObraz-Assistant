@@ -72,11 +72,22 @@
   flex: 0 0 40px;
   place-items: center;
   border-radius: 11px;
-  background: var(--accent);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 750;
-  letter-spacing: -0.02em;
+  background: #005ffe;
+}
+
+.brand-mark::before,
+.brand-mark::after {
+  content: "";
+  grid-area: 1 / 1;
+  width: 59%;
+  height: 59%;
+  background: white;
+  clip-path: polygon(0 0,100% 0,100% 100%,74% 100%,74% 26%,26% 26%,26% 100%,0 100%);
+}
+
+.brand-mark::after {
+  background: #8adfff;
+  clip-path: polygon(39% 26%,61% 26%,61% 70%,50% 61%,39% 70%);
 }
 
 .brand-wordmark {
@@ -1233,7 +1244,6 @@ input::placeholder {
     width: 36px;
     height: 36px;
     flex-basis: 36px;
-    font-size: 11px;
   }
 
   .topbar {

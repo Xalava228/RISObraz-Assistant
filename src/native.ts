@@ -119,7 +119,7 @@ export function nativePanel(
   const area = el("section", "", "native-panel"),
     hint = el("p", "Открывается штатный журнал…"),
     frame = el("iframe");
-  frame.title = "Журнал RISОбраз · " + ctx.group + " · " + ctx.subject;
+  frame.title = "Журнал портала · " + ctx.group + " · " + ctx.subject;
   frame.hidden = true;
   let timer: number | undefined;
   const close = () => {
@@ -185,7 +185,7 @@ export function nativePanel(
       area.querySelector("a[target=_blank]")?.remove();
       fallbackShown = false;
       hint.textContent =
-        msg || "Изменения подтверждаются в штатном журнале RISОбраз.";
+        msg || "Изменения подтверждаются в штатном журнале портала.";
     } catch {
       if (!area.isConnected || id !== attempt) return;
       frame.hidden = true;

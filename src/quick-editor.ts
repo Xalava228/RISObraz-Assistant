@@ -92,7 +92,7 @@ export function quickEditor(
       fields.replaceChildren();
       message.textContent = "Открываются поля занятия…";
       frame = el("iframe", "", "quick-bridge");
-      frame.title = "Подключение к журналу RISОбраз";
+      frame.title = "Подключение к журналу портала";
       frame.setAttribute("aria-hidden", "true");
       frame.tabIndex = -1;
       const bridge = frame;
@@ -220,7 +220,7 @@ export function quickEditor(
                 throw Error("Портал пока не разрешает сохранение.");
               const matchesSaved = draft.snapshot();
               sent = committed = true;
-              message.textContent = "Сохраняется в RISОбраз…";
+              message.textContent = "Сохраняется на портале…";
               submitButton.click();
               await until(
                 () => {
