@@ -31,15 +31,20 @@ test("Сайт без расширения открывает журнал се�
       }))},
       "gradebook/entries/7/subjects/44": {
         duration:26, students: [{id: 2, lastName: "Тестова", firstName: "Анна",startDate:"2026-09-01",averageScore:4.25}],
-        lessons: [1,2].map((id) => ({id, duration:2, date: "2026-12-31", plannedLessons: {"9": 1, "10": 0.5},
-          tasks:[{id:15,topic:"Макет"}],markSets: {"2": {marks: {"15": id === 1 ? stored : {value:"Five"}}}}})),
+        lessons: [
+          ...[1,2].map((id) => ({id, duration:2, date: iso(monday), plannedLessons: {"9": 1, "10": 0.5},
+            tasks:[{id:15,topic:"не предусмотрено"}],markSets: {"2": {marks: {"15": id === 1 ? stored : {value:"Five"}}}}})),
+          {id: 3, duration: 2, date: "2026-12-08", topic: "Макет"},
+          {id: 4, duration: 2, date: "2026-12-31"},
+          {id: 0, duration: 2, date: "2026-12-09"},
+        ],
         workingProgram: {isApproved:true, topics: [{sectionIndex:1,index:10,name:"Графика", lessons: [
           {id: 9, name:"Лекция", duration:2}, {id:10, name:"Практика", duration:2}
         ]}]}
       }
     };
     await page.route("**/*", async route => {
-      const {origin, pathname} = new URL(route.request().url());
+      const {origin, pathname, searchParams} = new URL(route.request().url());
       if (origin !== "http://workspace.test") return route.abort();
       if (pathname.startsWith("/api/")) {
         const key = pathname.slice(5);
@@ -48,8 +53,15 @@ test("Сайт без расширения открывает журнал се�
           const b = route.request().postDataJSON();
           assert.equal(route.request().method(),"PUT");
           assert.deepEqual([b.group,b.entry,b.subject,b.lesson,b.student,b.task,b.value,b.expected.marks["15"].value],[1,7,44,1,2,15,"Four","Five"]);
+          assert.equal(b.title, "не предусмотрено");
           stored.value = b.value;
           return route.fulfill({json:{verified:true}});
+        }
+        if (key === "schedule/timetable" && searchParams.get("from") === searchParams.get("to")) {
+          assert.equal(searchParams.get("from"), "2026-12-09");
+          return route.fulfill({json: {days: [{date: "2026-12-09", lessons: [{
+            startTime: "09:20", endTime: "10:30", lessons: [{studentGroup: group, scheduleSubject: subject}]
+          }]}]}});
         }
         if (key.includes("/subjects/")) journalReads.push(key);
         return route.fulfill({status: key in fixture ? 200 : 404, json: fixture[key] ?? {}});
@@ -60,17 +72,36 @@ test("Сайт без расширения открывает журнал се�
     await page.goto("http://workspace.test/");
     await expect(page.getByLabel("Преподаватель", {exact:true})).toHaveValue("3");
     await expect(page.locator("#groups")).toBeHidden();
-    const pairs = page.getByRole("button", {name:/Открыть журнал/});
+    await expect(page.locator("#today-date")).toContainText("9 декабря 2026");
+    await expect(page.locator("#today-content .lesson-card")).toContainText("09:20–10:30");
+    await expect(page.locator("#current-week")).toHaveText("Неделя 50");
+    await page.getByRole("button", {name: "Следующая неделя"}).click();
+    await expect(page.locator("#current-week")).toHaveText("Неделя 51");
+    await expect(page.locator("#today-content .lesson-card")).toBeVisible();
+    await page.getByRole("button", {name: /Вернуться к текущей неделе/}).click();
+    await expect(page.locator("#current-week")).toHaveText("Неделя 50");
+    const pairs = page.locator("#schedule").getByRole("button", {name:/Открыть журнал/});
     await pairs.first().click();
     await expect(page.getByRole("rowheader")).toContainText("Тестова Анна");
-    await expect(page.locator(".journal-hour strong")).toHaveText(["4 ч", "26 ч", "30 ч", "64 ч"]);
-    await expect(page.locator(".journal-hour > span")).toHaveText(["по факту", "подгр.", "всего", "по плану"]);
+    await expect(page.locator(".journal-hour strong")).toHaveText(["6 ч", "64 ч"]);
+    await expect(page.locator(".journal-hour > span")).toHaveText(["Проведено", "По плану"]);
     assert.equal(
       await page.locator("thead tr").first().locator("th").count(),
       await page.locator("tbody tr").first().locator("th,td").count(),
     );
     assert.equal(await page.getByRole("rowheader").first().evaluate((element) => getComputedStyle(element).display), "table-cell");
     await expect(page.locator("td.average-column")).toHaveText("4,25");
+    const statistics = page.locator(".lesson-statistics");
+    await statistics.locator("summary").click();
+    await expect(statistics.getByRole("rowheader")).toContainText("Неделя 50");
+    await expect(statistics.getByRole("status")).toHaveText("Пар 3 · Часов 6");
+    await statistics.getByLabel("Группировка").selectOption("day");
+    await expect(statistics.getByRole("rowheader")).toHaveText(["08.12.2026", "07.12.2026"]);
+    await statistics.getByLabel("Поиск по занятиям").fill("макет");
+    await expect(statistics.getByRole("status")).toHaveText("Пар 1 · Часов 2");
+    await statistics.getByLabel("Поиск по занятиям").fill("31.12.2026");
+    await expect(statistics.getByRole("status")).toContainText("не найдено");
+    await statistics.getByLabel("Поиск по занятиям").fill("");
     await page.locator("#gradebook > summary").click();
     await page.locator("#refresh-groups").click();
     await expect(page.locator("#toast")).toContainText("Список групп обновлён");
@@ -79,6 +110,7 @@ test("Сайт без расширения открывает журнал се�
     await expect(page.locator(".grade-five")).toHaveCount(2);
     await page.locator(".edit-mark").first().click();
     await expect(page.getByRole("dialog")).toContainText("Сейчас в журнале: 5");
+    await expect(page.getByLabel("Задание или посещаемость").locator("option").first()).toHaveText("Оценка за занятие");
     await page.getByLabel("Новая оценка").selectOption("Four");
     await expect(page.getByText("Сохранить в RISОбраз")).toBeEnabled();
     await page.getByRole("button",{name:"Отмена"}).click();
@@ -88,11 +120,12 @@ test("Сайт без расширения открывает журнал се�
     await page.getByLabel("Новая оценка").selectOption("Four");
     await page.getByText("Сохранить в RISОбраз").click();
     await expect(page.locator(".grade-four")).toHaveText("4");
+    await expect(statistics.getByLabel("Группировка")).toHaveValue("day");
     assert.equal(writes,1);
     await page.getByText("Темы КТП", {exact:true}).click();
     await expect(page.locator(".ktp-activity-meta.issued")).toHaveText("Выдано · 2 из 2 ч");
     await expect(page.locator(".ktp-code")).toHaveText("Тема 1.10");
-    await expect(page.locator(".issued-row .ktp-dates")).toHaveText("31.12.2026");
+    await expect(page.locator(".issued-row .ktp-dates")).toHaveText("07.12.2026");
     await expect(page.locator(".ktp-activity-meta.partial")).toHaveText("Частично выдано · 1 из 2 ч");
     await page.getByText("Темы КТП", {exact:true}).click();
     await expect(page.locator(".ktp-list")).toBeHidden();

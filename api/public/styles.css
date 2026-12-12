@@ -43,7 +43,7 @@ button:disabled { cursor: not-allowed; opacity: .56; }
 .brand-mark { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 12px; background: var(--action); color: var(--ink); font-size: 20px; }
 #workspace-nav {
   position: fixed; inset: auto 0 0; z-index: 5; display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
+  grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
   padding: 6px max(10px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
   background: var(--surface); border-top: 1px solid var(--line);
 }
@@ -52,6 +52,9 @@ button:disabled { cursor: not-allowed; opacity: .56; }
   border-radius: 8px; color: var(--muted); text-decoration: none; font-size: .875rem; font-weight: 650;
 }
 .nav-item[aria-current] { background: var(--selected); color: var(--accent); }
+@media (max-width: 380px) {
+  .nav-item { font-size: .8125rem; }
+}
 .main {
   min-width: 0;
   padding: 0 max(12px, env(safe-area-inset-right)) calc(82px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
@@ -95,7 +98,17 @@ h3 { margin-bottom: 5px; font-size: 16px; letter-spacing: -.015em; }
 .item-title, .item-meta { display: block; overflow: hidden; text-overflow: ellipsis; }
 .item-title { color: var(--ink); font-size: 13px; font-weight: 650; line-height: 1.4; }
 .item-meta { margin-top: 4px; color: var(--muted); font-size: .8125rem; }
-.schedule-panel { margin-bottom: 18px; }
+.home-panel, .schedule-panel { margin-bottom: 18px; }
+#home { scroll-margin-block-start: 12px; }
+.home-schedule-link { display: inline-flex; align-items: center; text-decoration: none; }
+#today-content .day-body { padding: 0; }
+#today-content .day-empty { font-size: .9375rem; }
+#today-content .lesson-name { font-size: 1rem; }
+#today-content :is(.lesson-time, .lesson-meta, .lesson-action) { font-size: .875rem; }
+.workspace-guide { padding: 0 clamp(12px, 2vw, 20px); border-top: 1px solid var(--line); }
+.workspace-guide summary, .lesson-statistics summary { padding-block: 12px; cursor: pointer; font-weight: 650; }
+.workspace-guide ol { padding-inline-start: 1.4rem; color: var(--muted); }
+.workspace-guide li + li { margin-top: .35rem; }
 .schedule-controls { display: grid; width: 100%; min-width: 0; gap: 8px; }
 .teacher-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; min-width: 0; }
 .week-controls { display: flex; align-items: center; justify-self: start; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 9px; background: var(--canvas); }
@@ -139,6 +152,19 @@ h3 { margin-bottom: 5px; font-size: 16px; letter-spacing: -.015em; }
 .journal-hour strong { color: var(--ink); font-size: 19px; font-weight: 760; letter-spacing: -.03em; line-height: 1.1; }
 .journal-hour strong small { color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: 0; }
 .journal-hour > span { margin-top: 4px; color: var(--muted); font-size: .8125rem; }
+.lesson-statistics { margin: 0 0 14px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); }
+.lesson-statistics[open] { padding-bottom: 12px; }
+.statistics-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-block: 8px 12px; }
+.statistics-controls label { display: grid; gap: 4px; min-width: 0; color: var(--muted); font-size: .875rem; }
+.statistics-controls :is(input, select) { width: 100%; min-width: 0; min-height: var(--touch); padding: 0 9px; border: 1px solid var(--field-line); border-radius: 8px; color: var(--ink); background: var(--surface); }
+.statistics-total { margin-bottom: 0; font-weight: 650; }
+.statistics-table { width: 100%; margin-top: 8px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.statistics-table :is(th, td) { padding: 8px 4px; border-bottom: 1px solid var(--line); text-align: left; }
+.statistics-table :is(th, td):not(:first-child) { text-align: right; }
+.statistics-table tbody th { font-weight: 500; }
+@media (min-width: 580px) {
+  .statistics-controls { grid-template-columns: minmax(8rem, 12rem) minmax(0, 24rem); }
+}
 .journal-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 12px; margin-bottom: 8px; }
 .read-only-note { margin: 0; color: var(--muted); font-size: .875rem; }
 .journal-topics { color: var(--accent); padding-inline: 0; }
@@ -300,7 +326,6 @@ h3 { margin-bottom: 5px; font-size: 16px; letter-spacing: -.015em; }
 @media (min-width: 600px) {
   .schedule-controls { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
   .workspace-grid { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); }
-  .journal-hours { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 @media (min-width: 760px) {

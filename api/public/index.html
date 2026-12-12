@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#101318" />
-    <title>RISОбраз · Журналы</title>
+    <title>RISОбраз · Рабочее место преподавателя</title>
     <link rel="icon" href="/brand-icon.svg?v=2" type="image/svg+xml" />
     <script src="/theme.js"></script>
     <link rel="stylesheet" href="/styles.css" />
@@ -21,7 +21,8 @@
 
       <button id="theme-toggle" class="secondary-button theme-toggle" type="button" ><svg class="ui-icon " aria-hidden="true" focusable="false"><use href="/ui-icons.svg#sun"></use></svg><span>Светлая тема</span></button>
       <nav id="workspace-nav" aria-label="Разделы" hidden>
-        <a class="nav-item" href="#schedule" aria-current="location">Расписание</a>
+        <a class="nav-item" href="#home" aria-current="location">Главная</a>
+        <a class="nav-item" href="#schedule">Расписание</a>
         <a class="nav-item" href="#journal-panel">Журнал</a>
         <a class="nav-item" href="#gradebook">Группы</a>
       </nav>
@@ -50,6 +51,25 @@
       </section>
 
       <section id="workspace" hidden>
+        <section id="home" class="panel home-panel" aria-labelledby="home-title">
+          <div class="panel-heading">
+            <div><h1 id="home-title">Расписание на сегодня</h1><p id="today-date"></p></div>
+            <a class="secondary-button home-schedule-link" href="#schedule">Расписание на две недели</a>
+          </div>
+          <div id="today-content" class="schedule-content" aria-live="polite">
+            <div class="empty">Загружаем занятия на сегодня…</div>
+          </div>
+          <details class="workspace-guide">
+            <summary>Как пользоваться</summary>
+            <ol>
+              <li>В расписании выберите своё имя и нажмите «Показать». Стрелки переключают недели.</li>
+              <li>Нажмите на пару, чтобы открыть журнал. Другие предметы можно открыть через каталог групп.</li>
+              <li>Нажмите на ячейку студента, чтобы выставить оценку или отметить посещаемость, если у вас есть права на запись.</li>
+              <li>В журнале откройте «Статистика занятий», чтобы проверить проведённые пары и часы, или «Темы КТП», чтобы посмотреть и выдать темы.</li>
+            </ol>
+          </details>
+        </section>
+
         <section id="schedule" class="panel schedule-panel" aria-labelledby="schedule-title">
           <div class="panel-heading schedule-heading">
             <div><h1 id="schedule-title">Расписание</h1><p id="week-caption" aria-live="polite">Выберите преподавателя</p></div>
@@ -62,7 +82,7 @@
               </div>
               <div class="week-controls" role="group" aria-label="Период расписания">
               <button id="previous-week" class="icon-button" type="button" aria-label="Предыдущая неделя"><svg class="ui-icon " aria-hidden="true" focusable="false"><use href="/ui-icons.svg#left"></use></svg></button>
-              <button id="current-week" class="quiet-button" type="button">Сегодня</button>
+              <button id="current-week" class="quiet-button" type="button" aria-label="Вернуться к текущей неделе"></button>
               <button id="next-week" class="icon-button" type="button" aria-label="Следующая неделя"><svg class="ui-icon " aria-hidden="true" focusable="false"><use href="/ui-icons.svg#right"></use></svg></button>
               </div>
             </div>
