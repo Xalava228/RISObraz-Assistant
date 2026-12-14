@@ -458,6 +458,7 @@ body:has(#login-view:not([hidden])) .connection .dot { background: var(--red); }
   --week-wash: #163765;
   --week-heading: #123d85;
   --week-shadow: rgb(1 7 20 / 24%);
+  --today-outline: #f79bce;
   --day-divider: color-mix(in srgb, var(--ink) 12%, transparent);
   background: var(--week-base);
 }
@@ -469,6 +470,7 @@ body:has(#login-view:not([hidden])) .connection .dot { background: var(--red); }
   --week-wash: #d4e5ff;
   --week-heading: #b6d5ff;
   --week-shadow: rgb(28 69 143 / 10%);
+  --today-outline: #db5ca5;
 }
 .schedule-heading {
   background: linear-gradient(110deg, var(--week-wash), var(--week-heading) 70%, var(--week-wash));
@@ -504,6 +506,7 @@ body:has(#login-view:not([hidden])) .connection .dot { background: var(--red); }
 .schedule-week .day-card:has(.lesson-card) .day-date { color: var(--ink); }
 .schedule-week .day-weekday { text-transform: capitalize; font-size: 23px; font-weight: 550; }
 .schedule-week .day-date { white-space: nowrap; font-size: .8125rem; color: var(--muted); }
+.schedule-week .day-card.today { outline: 2px solid var(--today-outline); }
 .schedule-week .day-card.today .day-heading {
   background: linear-gradient(150deg, #146bfa, #1545bc); color: white;
 }
