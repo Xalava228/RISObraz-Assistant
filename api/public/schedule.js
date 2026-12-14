@@ -1,6 +1,7 @@
 import { api } from "./session.js";
 import { create, displayName, icon, normalizeName, unwrapArray } from "./ui.js";
-import { datesBetween, formatWeekCaption, isoWeek, toIsoDate, weekRange } from "./calendar.js";
+import { academicWeek, datesBetween, formatWeekCaption, semester, shiftDay, springYear, toIsoDate, weekRange } from "./calendar.js";
+import { saveSpringStart, springStart } from "./local-data.js";
 import { createTimetable, firstTeachingDay, scheduleDayDate, scheduleDays } from "./timetable.js";
 
 function roomName(room) {
@@ -11,13 +12,20 @@ function roomName(room) {
   return [building, name].filter(Boolean).join(" · ");
 }
 
-export function createSchedule(workspace, openScheduleJournal) {
+export function createSchedule(workspace, openScheduleJournal, onFilterChange) {
   const scheduleContent = document.querySelector("#schedule-content");
   const todayContent = document.querySelector("#today-content");
   const teacherSelect = document.querySelector("#teacher-select");
   let scheduleVersion = 0;
   let todayVersion = 0;
   let appliedTeacher = "";
+  let ownTeacher = "";
+  let profileId;
+  let selectedDay = "";
+  const termStart = document.querySelector("#term-start");
+  const termMessage = document.querySelector("#term-message");
+  const startForYear = year => springStart(profileId, year);
+  const weekNumber = monday => academicWeek(monday, startForYear);
   let weekOffset = 0;
   const timetable = createTimetable(api);
   let displayedRequest;
@@ -42,7 +50,7 @@ export function createSchedule(workspace, openScheduleJournal) {
       if (index % 7 === 0) {
         week=create("section","schedule-week");
         const period = formatWeekCaption(date, dates[Math.min(index + 6, dates.length - 1)]);
-        week.append(create("h3", "week-title", `Неделя ${isoWeek(date)} · ${period}`));
+        week.append(create("h3", "week-title", `Неделя ${weekNumber(date)} · ${period}`));
         grid.append(week);
       }
       const card = create("section", "day-card");
@@ -101,7 +109,7 @@ export function createSchedule(workspace, openScheduleJournal) {
       else card.querySelector(".day-today")?.remove();
     }
     if (!workspace.hidden && !document.querySelector("#home").hidden && appliedTeacher &&
-        todayContent.dataset.day !== today) void loadToday();
+        todayContent.dataset.today !== today) void loadToday();
     clockTimer = setTimeout(syncLessonClocks, 60000 - (now.getTime() % 60000));
   }
 
@@ -178,9 +186,15 @@ export function createSchedule(workspace, openScheduleJournal) {
 
   async function loadToday() {
     const version = ++todayVersion;
-    const now = new Date();
-    const date = toIsoDate(now);
-    todayContent.dataset.day = date;
+    const today = toIsoDate(new Date());
+    const date = selectedDay || today;
+    const now = new Date(date + "T12:00:00");
+    const relative = date === today ? "сегодня" : date === shiftDay(today, 1) ? "завтра" :
+      date === shiftDay(today, -1) ? "вчера" : "";
+    document.querySelector("#home-title").textContent = relative ? "Расписание на " + relative : "Расписание на день";
+    document.querySelector("#current-day").setAttribute("aria-pressed", String(date === today));
+    document.querySelector("#tomorrow").setAttribute("aria-pressed", String(relative === "завтра"));
+    todayContent.dataset.today = today;
     document.querySelector("#today-date").textContent = now.toLocaleDateString("ru-RU", {
       weekday: "long", day: "numeric", month: "long", year: "numeric",
     });
@@ -195,7 +209,7 @@ export function createSchedule(workspace, openScheduleJournal) {
       todayContent.append(choose);
       return;
     }
-    todayContent.replaceChildren(create("div", "empty", "Загружаем занятия на сегодня…"));
+    todayContent.replaceChildren(create("div", "empty", "Загружаем занятия…"));
     try {
       const range = weekRange(now, 0);
       const raw = await timetable.read(appliedTeacher, range.from, range.to);
@@ -205,8 +219,9 @@ export function createSchedule(workspace, openScheduleJournal) {
         todayContent.replaceChildren(renderScheduleLessons(entry, date, true));
         return;
       }
-      const empty = create("p", "today-empty", "Сегодня нет пар.");
+      const empty = create("p", "today-empty", date === today ? "Сегодня нет пар." : "В этот день нет пар.");
       todayContent.replaceChildren(empty);
+      if (date !== today) return;
       if (!entry) {
         const start = new Date(range.to + "T12:00:00");
         start.setDate(start.getDate() + 1);
@@ -241,13 +256,18 @@ export function createSchedule(workspace, openScheduleJournal) {
 
   async function loadSchedule() {
     const { from, to } = weekRange(new Date(), weekOffset);
+    const year = springYear(shiftDay(from, 6));
+    termStart.min = year + "-01-01";
+    termStart.max = year + "-06-30";
+    termStart.value = startForYear(year);
+    termMessage.textContent = "";
     const request = appliedTeacher && timetable.read(appliedTeacher, from, to);
     if (request && request === displayedRequest) return;
     displayedRequest = request;
     const version = ++scheduleVersion;
     document.querySelector("#week-caption").textContent = formatWeekCaption(from, to);
     const weekButton = document.querySelector("#current-week");
-    weekButton.textContent = `Неделя ${isoWeek(from)}`;
+    weekButton.textContent = `Неделя ${weekNumber(from)}`;
     weekButton.setAttribute("aria-label", `${weekButton.textContent}. Вернуться к текущей неделе`);
     if (!appliedTeacher) {
       scheduleContent.replaceChildren(create("div", "empty", "Выберите своё имя в списке преподавателей."));
@@ -280,17 +300,19 @@ export function createSchedule(workspace, openScheduleJournal) {
       const full = normalizeName(displayName(t));
       return full === name || full.startsWith(name + " ");
     }) : [];
-    teacherSelect.value = matches.length === 1 ? String(matches[0].id ?? matches[0].teacherId) :
-      saved && [...teacherSelect.options].some(o => o.value === saved) ? saved : "";
+    ownTeacher = matches.length === 1 ? String(matches[0].id ?? matches[0].teacherId) : "";
+    teacherSelect.value = ownTeacher || (saved && [...teacherSelect.options].some(o => o.value === saved) ? saved : "");
     teacherSelect.disabled = teachers.length === 0;
     document.querySelector("#apply-teacher").disabled = teachers.length === 0;
     if (!teachers.length) scheduleContent.replaceChildren(create("div", "error-box", "Не удалось загрузить список преподавателей."));
   }
 
   async function start(profile) {
+    profileId = profile?.key || "preview";
     try {
       renderTeachers(await api("/api/schedule/teachers"), profile);
       appliedTeacher = teacherSelect.value;
+      onFilterChange();
       if (!document.querySelector("#schedule").hidden) void loadSchedule();
       await loadToday();
     } catch {
@@ -304,9 +326,38 @@ export function createSchedule(workspace, openScheduleJournal) {
   window.addEventListener("pageshow", syncLessonClocks);
   syncLessonClocks();
 
+  function moveDay(step, base = selectedDay) {
+    const today = toIsoDate(new Date());
+    const target = shiftDay(base || today, step);
+    selectedDay = target === today ? "" : target;
+    void loadToday();
+  }
+  document.querySelector("#previous-day").onclick = () => moveDay(-1);
+  document.querySelector("#next-day").onclick = () => moveDay(1);
+  document.querySelector("#current-day").onclick = () => moveDay(0, "");
+  document.querySelector("#tomorrow").onclick = () => moveDay(1, "");
+
+  function refreshCalendar() {
+    displayedRequest = null;
+    if (!document.querySelector("#schedule").hidden) void loadSchedule();
+    onFilterChange();
+  }
+
+  document.querySelector("#term-form").onsubmit = event => {
+    event.preventDefault();
+    try {
+      saveSpringStart(profileId, termStart.value);
+      refreshCalendar();
+      termMessage.textContent = "Дата сохранена в этом браузере.";
+    } catch {
+      termMessage.textContent = "Не удалось сохранить дату. Проверьте доступ к хранилищу браузера.";
+    }
+  };
+
   document.querySelector("#apply-teacher").addEventListener("click", () => {
     timetable.clear();
     appliedTeacher = teacherSelect.value;
+    if (!ownTeacher) onFilterChange();
     weekOffset = 0;
     loadToday();
     loadSchedule();
@@ -330,8 +381,14 @@ export function createSchedule(workspace, openScheduleJournal) {
     void loadSchedule();
   }
 
+  function groupFilter() {
+    const teacher = ownTeacher || appliedTeacher;
+    const name = [...teacherSelect.options].find(option => option.value === teacher)?.text;
+    return {teacher, name, ...semester(toIsoDate(new Date()), startForYear)};
+  }
+
   return {
-    start, showCalendar,
+    start, showCalendar, weekNumber, refreshCalendar, groupFilter,
     showToday() { if (appliedTeacher) void loadToday(); },
   };
 }

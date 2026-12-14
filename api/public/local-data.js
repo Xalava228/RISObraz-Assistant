@@ -2,10 +2,31 @@ import { create, icon } from "./ui.js";
 
 const preference = id => "parograf-clear-on-exit/" + id;
 const prefix = id => "ris-ktp/" + id + "/";
+export const rosterPrefix = id => "parograf-subgroups/" + id + "/";
+export const termPrefix = id => "parograf-semester/" + id + "/";
+
+export function springStart(id, year) {
+  try {
+    const date = id && localStorage.getItem(termPrefix(id) + year);
+    if (date >= year + "-01-01" && date <= year + "-06-30" &&
+        new Date(date).toISOString().slice(0, 10) === date) return date;
+  } catch {}
+  return year + "-01-01";
+}
+
+export function saveSpringStart(id, date) {
+  const year = date.slice(0, 4);
+  localStorage.setItem(termPrefix(id) + year, date);
+}
+
+function belongsTo(id, key) {
+  return key.startsWith(prefix(id)) || key.startsWith(rosterPrefix(id)) ||
+    key.startsWith(termPrefix(id)) || key === "ris-teacher/" + id;
+}
 
 function storedKeys(id) {
   if (!id) return [];
-  return Object.keys(localStorage).filter(key => key.startsWith(prefix(id)) || key === "ris-teacher/" + id);
+  return Object.keys(localStorage).filter(key => belongsTo(id, key));
 }
 
 function clear(id) {
@@ -17,15 +38,15 @@ export function clearOnExit(id) {
   try { if (id && localStorage.getItem(preference(id)) === "1") clear(id); } catch {}
 }
 
-export function setupSettings(profile, refreshPlans) {
+export function setupSettings(profile, refreshLocal) {
   const trigger = document.querySelector("#settings");
   if (!profile?.key || document.documentElement.hasAttribute("data-preview")) return;
   const id = profile.key;
   trigger.hidden = false;
   let refreshDialog;
   window.addEventListener("storage", event => {
-    if (event.key === null || event.key.startsWith(prefix(id)) || event.key === preference(id)) {
-      refreshPlans();
+    if (event.key === null || belongsTo(id, event.key) || event.key === preference(id)) {
+      refreshLocal(event.key);
       refreshDialog?.();
     }
   });
@@ -49,7 +70,7 @@ export function setupSettings(profile, refreshPlans) {
     actions.append(remove, close);
     dialog.append(create("h2", "", "Настройки"), create("p", "dialog-subtitle", profile.name),
       create("h3", "", "Данные в этом браузере"), summary,
-      create("p", "dialog-subtitle", "Очистка удалит ваши планы КТП и сохранённый выбор преподавателя. Оценки, посещаемость и выданные темы на портале сохранятся."),
+      create("p", "dialog-subtitle", "Очистка удалит ваши планы КТП, составы подгрупп, даты семестров и выбор преподавателя в этом браузере."),
       label, create("p", "dialog-subtitle", "Для общего компьютера. После работы нажмите «Выйти». Закрытие вкладки не завершает сеанс."),
       details, status, actions);
     let confirming = false;
@@ -66,8 +87,9 @@ export function setupSettings(profile, refreshPlans) {
         const keys = storedKeys(id);
         checkbox.checked = localStorage.getItem(preference(id)) === "1";
         const plans = keys.filter(key => key.startsWith(prefix(id))).length;
-        summary.textContent = "Запланировано тем КТП — " + plans +
-          (keys.length > plans ? " · Преподаватель сохранён" : "");
+        const rosters = keys.filter(key => key.startsWith(rosterPrefix(id))).length;
+        summary.textContent = "Запланировано тем КТП — " + plans + " · Журналов с подгруппами — " + rosters +
+          (keys.includes("ris-teacher/" + id) ? " · Преподаватель сохранён" : "");
         remove.disabled = !keys.length;
       } catch { unavailable(); }
     }
@@ -83,12 +105,12 @@ export function setupSettings(profile, refreshPlans) {
         confirming = true;
         remove.textContent = "Да, удалить";
         close.textContent = "Отмена";
-        status.textContent = "Удалить локальные данные этого профиля? Восстановить планы будет нельзя.";
+        status.textContent = "Удалить локальные данные этого профиля? Восстановить их будет нельзя.";
         close.focus();
         return;
       }
       try { clear(id); } catch { unavailable(); return; }
-      refreshPlans();
+      refreshLocal(null);
       render();
       status.textContent = "Локальные данные профиля удалены.";
       close.focus();

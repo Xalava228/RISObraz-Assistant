@@ -128,6 +128,9 @@ test("Настройки удаляют только свои планы с по
         const key = "ris-ktp/" + profile.key + "/3/1/2/6";
         localStorage.setItem(key, "mine");
         localStorage.setItem("ris-teacher/" + profile.key, "3");
+        localStorage.setItem("parograf-subgroups/" + profile.key + "/3/1/2", '{"5":1}');
+        localStorage.setItem("parograf-subgroups/another/3/1/2", '{"5":2}');
+        localStorage.setItem("parograf-semester/" + profile.key + "/2027", "2027-01-11");
         localStorage.setItem("ris-ktp/another/3/1/2/6", "theirs");
         localStorage.setItem("risobraz-theme", "light");
         return key;
@@ -157,6 +160,8 @@ test("Настройки удаляют только свои планы с по
       const stored = await page.evaluate(() => ({...localStorage}));
       assert.equal(stored[key],undefined);
       assert.equal(stored["ris-ktp/another/3/1/2/6"],"theirs");
+      assert.deepEqual(Object.keys(stored).filter(k => k.startsWith("parograf-subgroups/")), ["parograf-subgroups/another/3/1/2"]);
+      assert.ok(!Object.keys(stored).some(k => k.startsWith("parograf-semester/")));
       assert.equal(stored["risobraz-theme"],"light");
       assert.ok(!Object.keys(stored).some(k=>k.startsWith("ris-teacher/")));
     } finally { await browser.close(); }
@@ -208,6 +213,18 @@ test("Свободная суббота показывает все пары п�
     await expect(page.locator(".today-empty")).toContainText("Сегодня нет пар");
     await expect(page.locator(".next-day")).toContainText("14 декабря");
     await expect(page.locator("#today-content .lesson-time")).toHaveText(["09:20","11:00"]);
+    await page.locator("#next-day").click();
+    await expect(page.locator("#home-title")).toHaveText("Расписание на завтра");
+    await expect(page.locator("#today-date")).toContainText("13 декабря");
+    await expect(page.locator("#today-content .lesson-card")).toHaveCount(0);
+    await page.locator("#previous-day").click();
+    await expect(page.locator("#today-date")).toContainText("12 декабря");
+    await page.locator("#previous-day").click();
+    await expect(page.locator("#today-date")).toContainText("11 декабря");
+    await page.locator("#tomorrow").click();
+    await expect(page.locator("#today-date")).toContainText("13 декабря");
+    await page.locator("#current-day").click();
+    await expect(page.locator("#today-date")).toContainText("12 декабря");
     await page.locator("#today-content .lesson-card").first().click();
     await expect(page.locator("#journal-panel .student-fullname").first()).toBeVisible();
     await page.locator('a[href="#schedule"]').click();
@@ -220,6 +237,80 @@ test("Свободная суббота показывает все пары п�
     await expect(page.locator("#home")).toBeVisible();
     await expect(page.locator("#schedule")).toBeHidden();
   } finally {await browser.close()}
+}));
+
+test("Каталог берёт группы из расписания всего семестра и учитывает дату его начала", () => withServer(true, async base => {
+  const browser = await chromium.launch({channel: "chromium"});
+  try {
+    const page = await browser.newPage();
+    await page.clock.setFixedTime(new Date(2027, 0, 14, 12));
+    await page.route("**/api/gradebook/groups", route => route.fulfill({json: [
+      {id: 1, name: "351"}, {id: 2, name: "352"}, {id: 3, name: "353"},
+    ]}));
+    await page.route("**/api/schedule/timetable?*", route => {
+      const params = new URL(route.request().url()).searchParams;
+      const from = params.get("from")!, to = params.get("to")!;
+      assert.equal(params.get("teacherId"), "3");
+      assert.ok(Date.parse(to) - Date.parse(from) <= 30 * 86400000);
+      const days = [
+        {date: "2027-01-05", lessons: [{lessons: [{studentGroupId: 3}]}]},
+        {date: "2027-01-14", lessons: [{lessons: [{studentGroup: {id: 1}}]}]},
+        {date: "2027-06-02", lessons: [{lessons: [{studentGroupId: 2}]}]},
+      ].filter(day => day.date >= from && day.date <= to);
+      return route.fulfill({json: {days}});
+    });
+    await page.goto(base + "/#schedule");
+    await expect(page.locator("#current-week")).toHaveText("Неделя 3");
+    await page.locator(".term-settings summary").click();
+    await page.locator("#term-start").fill("2027-01-11");
+    await page.locator("#term-form button").click();
+    await expect(page.locator("#current-week")).toHaveText("Неделя 1");
+    await page.reload();
+    await expect(page.locator("#current-week")).toHaveText("Неделя 1");
+    await page.locator('#workspace-nav a[href="#gradebook"]').click();
+    await page.locator("#my-groups").check();
+    await expect(page.locator(".group-item .item-title")).toHaveText(["351", "352"]);
+    await page.locator("#my-groups").uncheck();
+    await expect(page.locator(".group-item")).toHaveCount(3);
+  } finally { await browser.close(); }
+}));
+
+test("Подгруппы сохраняют состав по ID, ограничивают быстрый ввод и позволяют убрать студента", () => withServer(true, async base => {
+  const browser = await chromium.launch({channel: "chromium"});
+  try {
+    const page = await browser.newPage({viewport: {width: 360, height: 740}});
+    const students = [1, 2, 3].map(id => ({id, name: "Студент " + id, startDate: null}));
+    const lesson = {id: 5, date: "2026-12-10", tasks: [{id: 6, topic: "Макет"}], markSets: {}};
+    await page.route("**/api/gradebook/groups/1/entries", route => route.fulfill({json: [
+      {id: 4, startDate: "2000-01-01", endDate: "2099-12-31", scheduleSubjects: [{id: 2, name: "Дизайн", editable: true}]},
+    ]}));
+    await page.route("**/api/gradebook/entries/4/subjects/2", route => route.fulfill({json: {students, lessons: [lesson]}}));
+    await page.goto(base);
+    await page.locator("#today-content .lesson-card").first().click();
+    const edit = page.getByRole("button", {name: "Подгруппы", exact: true});
+    const save = page.getByRole("button", {name: "Сохранить состав"});
+    await edit.click();
+    for (const id of [1, 2, 3]) await page.getByLabel("Студент " + id, {exact: true}).selectOption(id === 2 ? "2" : "1");
+    await save.click();
+    await page.goto(base);
+    await page.reload();
+    await page.locator("#today-content .lesson-card").first().click();
+    await page.locator(".subgroup-filter").selectOption("1");
+    await expect(page.locator(".student-fullname")).toHaveText(["Студент 1", "Студент 3"]);
+    await page.locator(".quick-toggle").click();
+    await page.locator(".edit-mark").first().click();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.locator(".quick-selected")).toHaveAccessibleName(/Студент 3/);
+    await edit.click();
+    await page.getByLabel("Найти студента").fill("Студент 3");
+    await expect(page.locator(".roster-row:visible")).toHaveCount(1);
+    await page.getByLabel("Студент 3", {exact: true}).selectOption("");
+    await save.click();
+    await expect(page.locator(".student-fullname")).toHaveText(["Студент 1"]);
+    await page.locator(".subgroup-filter").selectOption("none");
+    await expect(page.locator(".student-fullname")).toHaveText(["Студент 3"]);
+    assert.ok(!JSON.stringify(await page.evaluate(() => ({...localStorage}))).includes("Студент"));
+  } finally { await browser.close(); }
 }));
 
 test("В обеих темах НП и двойка красные, УП и остальные оценки различимы", {timeout: 20000}, () => withServer(true, async base => {
@@ -263,6 +354,7 @@ test("Длинный журнал открывается на дате пары 
   const browser = await chromium.launch({channel: "chromium"});
   try {
     const page = await browser.newPage({viewport: {width: 390, height: 844}});
+    await page.clock.setFixedTime(new Date(2026, 11, 12, 12));
     const subject = {id: 2, name: "Графика", editable: true, isAttendanceEditable: true};
     const group = {id: 1, name: "351"};
     const date = (n: number) => "2026-12-" + String(n).padStart(2, "0");
@@ -517,7 +609,11 @@ test("НБ с клавиатуры и с телефона выбирает пр�
   try {
     const page = await browser.newPage({viewport: {width: 1366, height: 900}});
     page.setDefaultTimeout(7000);
+    await page.clock.setFixedTime(new Date(2026, 11, 12, 12));
     const subject = {id: 2, name: "Графика", editable: true, isAttendanceEditable: true};
+    await page.route("**/api/schedule/timetable?*", route => route.fulfill({json: {
+      days: [{date: "2026-12-12", lessons: [{lessons: [{studentGroup: {id: 1}, scheduleSubject: subject}]}]}],
+    }}));
     const students = Array.from({length: 7}, (_, i) => ({id: i + 1, name: "Ученик " + (i + 1), startDate: null}));
     const task = {id: 11, topic: "Графика"};
     const lessons = [[task], [], [task, {id: 12, topic: "Цвет"}]].map((tasks, i) => ({

@@ -1,6 +1,33 @@
+import { shiftDay } from "./calendar.js";
+
 export function scheduleDays(raw) {
   const days = Array.isArray(raw?.days) ? raw.days : raw?.data?.days;
   return Array.isArray(days) ? days : null;
+}
+
+// Each request may span at most 31 dates. Keep only group IDs from this semester.
+export async function teachingGroups(request, {teacher, from, to}, current) {
+  const ids = new Set();
+  let start = from;
+  while (start <= to && current()) {
+    const last = shiftDay(start, 30);
+    const end = last < to ? last : to;
+    const params = new URLSearchParams({teacherId: teacher, from: start, to: end});
+    const days = scheduleDays(await request("/api/schedule/timetable?" + params));
+    if (!days) throw new Error("Портал не вернул расписание преподавателя.");
+    for (const day of days) {
+      const date = scheduleDayDate(day);
+      if (date < start || date > end) continue;
+      for (const event of day.lessons ?? []) {
+        for (const lesson of event?.lessons ?? []) {
+          const id = lesson?.studentGroup?.id ?? lesson?.studentGroupId ?? lesson?.group?.id;
+          if (id) ids.add(String(id));
+        }
+      }
+    }
+    start = shiftDay(end, 1);
+  }
+  return ids;
 }
 
 export function scheduleDayDate(entry) {

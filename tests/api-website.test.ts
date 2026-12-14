@@ -77,12 +77,12 @@ test("Сайт без расширения открывает журнал се�
     await expect(page.locator("#today-content .lesson-card")).toContainText("09:20–10:30");
     await expect(page.locator("#schedule")).toBeHidden();
     await page.locator('a[href="#schedule"]').click();
-    await expect(page.locator("#current-week")).toHaveText("Неделя 50");
+    await expect(page.locator("#current-week")).toHaveText("Неделя 15");
     await page.getByRole("button", {name: "Следующая неделя"}).click();
-    await expect(page.locator("#current-week")).toHaveText("Неделя 51");
+    await expect(page.locator("#current-week")).toHaveText("Неделя 16");
     await expect(page.locator("#today-content .lesson-card")).toBeHidden();
     await page.getByRole("button", {name: /Вернуться к текущей неделе/}).click();
-    await expect(page.locator("#current-week")).toHaveText("Неделя 50");
+    await expect(page.locator("#current-week")).toHaveText("Неделя 15");
     const pairs = page.locator("#schedule").getByRole("button", {name:/Открыть журнал/});
     await pairs.first().click();
     await expect(page.getByRole("rowheader")).toContainText("Тестова Анна");
@@ -96,7 +96,7 @@ test("Сайт без расширения открывает журнал се�
     await expect(page.locator("td.average-column")).toHaveText("4,25");
     const statistics = page.locator(".lesson-statistics");
     await statistics.locator("summary").click();
-    await expect(statistics.getByRole("rowheader")).toContainText("Неделя 50");
+    await expect(statistics.getByRole("rowheader")).toContainText("Неделя 15");
     await expect(statistics.getByRole("status")).toHaveText("Пар 3 · Часов 6");
     await statistics.getByLabel("Группировка").selectOption("day");
     await expect(statistics.getByRole("rowheader")).toHaveText(["08.12.2026", "07.12.2026"]);

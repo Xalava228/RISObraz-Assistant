@@ -1,9 +1,11 @@
 import { createSchedule } from "./schedule.js";
 import { absenceClass, absenceLabel, attendanceOptions, isAttendanceKey, pickAttendance, plainKey } from "./attendance.js";
 import { create, displayName, icon, normalizeName, unwrapArray } from "./ui.js";
-import { formatWeekCaption, isoWeek, toIsoDate, weekRange } from "./calendar.js";
+import { formatWeekCaption, toIsoDate, weekRange } from "./calendar.js";
+import { teachingGroups } from "./timetable.js";
 import { activate, api, logout } from "./session.js";
-import { setupSettings } from "./local-data.js";
+import { rosterPrefix, setupSettings, termPrefix } from "./local-data.js";
+import { subgroupControls } from "./subgroups.js";
 import {availableSlots, suggestSlot, day, lessonKey, remainingWorks, topicCode} from "./ktp-slots.js";
 const loginView = document.querySelector("#login-view");
 const workspace = document.querySelector("#workspace");
@@ -35,7 +37,14 @@ function setConnection(connected) {
 
 const refreshJournal = document.querySelector("#refresh-journal");
 let groupsRequested = false;
-const schedule = createSchedule(workspace, openScheduleJournal);
+const myGroups = document.querySelector("#my-groups");
+const filterStatus = document.querySelector("#group-filter-status");
+let catalogGroups;
+let catalogVersion = 0;
+let filterVersion = 0;
+const schedule = createSchedule(workspace, openScheduleJournal, () => {
+  if (myGroups.checked && catalogGroups) void filterGroups();
+});
 
 function goToSection(id, heading) {
   for (const panel of workspace.children) panel.hidden = panel.id !== id;
@@ -60,12 +69,47 @@ function goToSection(id, heading) {
   document.getElementById(id).scrollIntoView({block: "start"});
 }
 
-function renderGroups(raw) {
-  const groups = unwrapArray(raw, ["studentGroups", "groups"]);
+async function filterGroups() {
+  const version = ++filterVersion;
+  const current = () => version === filterVersion;
+  filterStatus.hidden = !myGroups.checked;
+  if (!myGroups.checked) {
+    renderGroups(catalogGroups);
+    return;
+  }
+  const filter = schedule.groupFilter();
+  document.querySelector("#group-count").textContent = "—";
+  groupList.replaceChildren();
+  if (!filter.teacher) {
+    filterStatus.textContent = "Выберите своё имя в расписании и нажмите «Показать».";
+    return;
+  }
+  filterStatus.textContent = "Проверяем расписание за семестр…";
+  try {
+    const ids = await teachingGroups(api, filter, current);
+    if (!current()) return;
+    const groups = catalogGroups.filter(group => ids.has(String(group.id ?? group.studentGroupId)));
+    filterStatus.textContent = filter.name + " · " + formatWeekCaption(filter.from, filter.to);
+    renderGroups(groups);
+  } catch (error) {
+    if (!current()) return;
+    filterStatus.textContent = "Не удалось проверить группы за семестр. Обновите список или снимите фильтр.";
+    groupList.replaceChildren(create("div", "error-box", error.message));
+  }
+}
+myGroups.addEventListener("change", filterGroups);
+
+function renderGroups(groups) {
   groupList.replaceChildren();
   document.querySelector("#group-count").textContent = String(groups.length);
+  const selected = currentGroup?.id ?? currentGroup?.studentGroupId;
+  if (selected && !groups.some(group => String(group.id ?? group.studentGroupId) === String(selected))) {
+    catalogSelection++;
+    document.querySelector("#selected-group-label").textContent = "Сначала выберите группу";
+    subjectList.replaceChildren(create("div", "empty", "Здесь появятся предметы из журнала группы."));
+  }
   if (!groups.length) {
-    groupList.append(create("div", "empty", "Портал не вернул список групп."));
+    groupList.append(create("div", "empty", myGroups.checked ? "В расписании на этот семестр групп не найдено." : "Портал не вернул список групп."));
     return;
   }
   for (const group of groups) {
@@ -73,6 +117,8 @@ function renderGroups(raw) {
     const button = create("button", "list-item group-item");
     button.type = "button";
     button.disabled = !id;
+    button.dataset.groupId = id;
+    button.classList.toggle("selected", Boolean(selected) && String(id) === String(selected));
     button.append(create("span", "item-title", displayName(group)));
     const meta = [group?.code, group?.yearNumber ? `курс ${group.yearNumber}` : ""]
       .filter(Boolean)
@@ -95,20 +141,22 @@ function flattenSubjects(raw) {
   return subjects;
 }
 
+let catalogSelection = 0;
 async function openGroup(group) {
   const groupId = group?.id ?? group?.studentGroupId;
   if (!groupId) return;
   currentGroup = group;
+  const selection = ++catalogSelection;
   const version = ++journalVersion;
   document.querySelector("#selected-group-label").textContent = displayName(group);
   subjectList.replaceChildren(create("div", "empty", "Загружаем предметы…"));
   refreshJournal.hidden = true;
   document.querySelectorAll(".group-item").forEach((item) => item.classList.remove("selected"));
-  const matching = [...document.querySelectorAll(".group-item")].find((item) => item.querySelector(".item-meta")?.textContent.endsWith(`ID ${groupId}`) || item.querySelector(".item-title")?.textContent === displayName(group));
+  const matching = [...groupList.children].find(item => item.dataset.groupId === String(groupId));
   matching?.classList.add("selected");
   try {
     const raw = await api(`/api/gradebook/groups/${encodeURIComponent(groupId)}/entries`);
-    if (version !== journalVersion) return;
+    if (version !== journalVersion || selection !== catalogSelection) return;
     const subjects = flattenSubjects(raw);
     subjectList.replaceChildren();
     if (!subjects.length) {
@@ -135,7 +183,7 @@ async function openGroup(group) {
       subjectList.append(button);
     }
   } catch (error) {
-    if (version !== journalVersion) return;
+    if (version !== journalVersion || selection !== catalogSelection) return;
     subjectList.replaceChildren(create("div", "error-box", error.message));
   }
 }
@@ -154,6 +202,7 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
   if (!restore && !pairDate) goToSection("journal-panel", document.querySelector("#journal-title"));
   const content = document.querySelector("#journal-content");
   const position = restore ? content.querySelector(".gradebook-table-wrap")?.dataset : null;
+  const selectedSubgroup = restore ? content.querySelector(".subgroup-filter")?.value : "";
   resetJournalControls();
   const topicsOpen = restore && content.querySelector(".ktp-read-panel")?.open;
   const statistics = restore ? content.querySelector(".lesson-statistics") : null;
@@ -193,7 +242,17 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
       current: () => version === journalVersion && !journalPanel.hidden,
       refresh: (id, journal, resume) => openSubject(entryId, subject, group, true, pairDate, id, journal, resume),
     };
-    const table = renderGradebookTable(model, editable || attendance ? (student, lesson) => {
+    const students = subgroupControls({
+      profileId: profile?.key || (document.documentElement.hasAttribute("data-preview") ? "preview" : null),
+      address, students: model.students, title: document.querySelector("#journal-title").textContent,
+      selected: selectedSubgroup, tools: journalTools,
+      refresh: () => {
+        if (!context.current()) return;
+        if (content.querySelector(".quick-error")) refreshJournal.click();
+        else void context.refresh(null, model);
+      },
+    });
+    const table = renderGradebookTable({...model, students}, editable || attendance ? (student, lesson) => {
       if (version !== journalVersion) return;
       gradeDialog(student, lesson, {
         ...address, editable, attendance,
@@ -207,7 +266,9 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
       if (resumeGrade && context.current()) table.quick?.resume(resumeGrade);
     }
     else {
-      content.append(create("div", "empty", model.students.length ? "Занятий пока нет." : "В группе пока нет студентов."));
+      const message = !model.students.length ? "В группе пока нет студентов." :
+        !students.length ? "По выбранному фильтру студентов нет." : "Занятий пока нет.";
+      content.append(create("div", "empty", message));
     }
     const ktp = renderKtp(model,ids,context.refresh,context);
     if (ktp) {
@@ -918,7 +979,7 @@ function lessonStatistics(lessons, options = {}) {
     let hours = 0;
     for (const lesson of lessons) {
       const {from, to} = weekRange(new Date(`${lesson.date}T12:00:00`), 0, 7);
-      const week = `Неделя ${isoWeek(from)}`;
+      const week = `Неделя ${schedule.weekNumber(from)}`;
       const date = lesson.date.split("-").reverse().join(".");
       const range = formatWeekCaption(from, to);
       if (query && !normalizeName(`${lesson.date} ${date} ${week} ${range} ${lesson.topics}`).includes(query)) continue;
@@ -1712,10 +1773,20 @@ function issueLessonDialog(model, ids, refresh, pairDate = "", preferredWork = n
 }
 
 async function loadGroups() {
+  const version = ++catalogVersion;
+  filterVersion++;
+  myGroups.disabled = true;
+  filterStatus.hidden = true;
+  catalogGroups = null;
   groupList.replaceChildren(create("div", "empty", "Загружаем группы…"));
   try {
-    renderGroups(await api("/api/gradebook/groups"));
+    const raw = await api("/api/gradebook/groups");
+    if (version !== catalogVersion) return;
+    catalogGroups = unwrapArray(raw, ["studentGroups", "groups"]);
+    myGroups.disabled = false;
+    await filterGroups();
   } catch (error) {
+    if (version !== catalogVersion) return;
     groupList.replaceChildren(create("div", "error-box", error.message));
     throw error;
   }
@@ -1726,8 +1797,14 @@ function showWorkspace() {
   workspace.hidden = false;
   workspaceNav.hidden = false;
   document.querySelector("#logout").hidden = document.documentElement.hasAttribute("data-preview");
-  setupSettings(profile, () => {
+  setupSettings(profile, key => {
     document.querySelector(".ktp-read-panel")?.dispatchEvent(new Event("plans-changed"));
+    if ((key === null || key.startsWith(rosterPrefix(profile.key))) && !journalPanel.hidden && !journalPanel.inert &&
+        !document.querySelector("dialog.roster-dialog[open]")) refreshJournal.click();
+    if (key === null || key.startsWith(termPrefix(profile.key))) {
+      schedule.refreshCalendar();
+      document.querySelector(".lesson-statistics select")?.dispatchEvent(new Event("change"));
+    }
   });
   document.querySelector(".topbar").hidden = false;
   setConnection(true);

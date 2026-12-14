@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createTimetable, firstTeachingDay } from "../api/public/timetable.js";
-import { datesBetween, isoWeek, weekRange } from "../api/public/calendar.js";
+import { academicWeek, datesBetween, semester, weekRange } from "../api/public/calendar.js";
 
 test("На стыке года календарь показывает две полные недели с понедельника", () => {
   const {from,to} = weekRange(new Date(2027,0,1));
@@ -9,8 +9,21 @@ test("На стыке года календарь показывает две п
   assert.equal(to, "2027-01-10");
   const days = datesBetween(from,to);
   assert.equal(days.length,14);
-  assert.equal(isoWeek(days[0]),53);
-  assert.equal(isoWeek(days[7]),1);
+  const january = (year: number) => year + "-01-01";
+  assert.equal(academicWeek(days[0], january),1);
+  assert.equal(academicWeek(days[7], january),2);
+});
+
+test("Первая учебная неделя включает начало семестра, даже в середине недели", () => {
+  const spring = (year: number) => year + "-01-13";
+  assert.equal(academicWeek("2026-08-31", spring), 1);
+  assert.equal(academicWeek("2026-09-07", spring), 2);
+  assert.equal(academicWeek("2026-12-14", spring), 16);
+  assert.equal(academicWeek("2027-01-04", spring), 19);
+  assert.equal(academicWeek("2027-01-11", spring), 1);
+  assert.equal(academicWeek("2027-01-18", spring), 2);
+  assert.deepEqual(semester("2027-01-12", spring), {from:"2026-09-01", to:"2027-01-12"});
+  assert.deepEqual(semester("2027-01-13", spring), {from:"2027-01-13", to:"2027-08-31"});
 });
 
 test("Поиск следующей пары пропускает пустые события и учитывает период", () => {

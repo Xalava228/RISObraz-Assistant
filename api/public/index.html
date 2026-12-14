@@ -77,7 +77,13 @@
             <svg class="heading-waves" viewBox="640 477 900 252" preserveAspectRatio="none" aria-hidden="true" focusable="false">
               <use href="#ribbons" />
             </svg>
-            <div><h1 id="home-title">Расписание на сегодня</h1><p id="today-date"></p></div>
+            <div><h1 id="home-title">Расписание на сегодня</h1><p id="today-date" aria-live="polite"></p></div>
+            <div class="week-controls day-controls" role="group" aria-label="День расписания">
+              <button id="previous-day" class="icon-button" type="button" aria-label="Предыдущий день"><svg class="ui-icon" aria-hidden="true"><use href="/ui-icons.svg#left"></use></svg></button>
+              <button id="current-day" class="quiet-button" type="button">Сегодня</button>
+              <button id="tomorrow" class="quiet-button" type="button">Завтра</button>
+              <button id="next-day" class="icon-button" type="button" aria-label="Следующий день"><svg class="ui-icon" aria-hidden="true"><use href="/ui-icons.svg#right"></use></svg></button>
+            </div>
             <a class="secondary-button home-schedule-link" href="#gradebook"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/ui-icons.svg#catalog"></use></svg>Группы и предметы</a>
           </div>
           <div id="today-content" class="schedule-content" aria-live="polite">
@@ -102,6 +108,15 @@
               </div>
             </div>
           </div>
+          <details class="term-settings">
+            <summary>Учебные недели <svg class="ui-icon disclosure" aria-hidden="true"><use href="/ui-icons.svg#down"></use></svg></summary>
+            <p>Первая неделя включает 1 сентября. Со второго семестра отсчёт начинается заново.</p>
+            <form id="term-form">
+              <label>Начало второго семестра <input id="term-start" type="date" required></label>
+              <button class="secondary-button" type="submit">Применить</button>
+            </form>
+            <p id="term-message" role="status"></p>
+          </details>
           <div id="schedule-content" class="schedule-content"><div class="empty">Загружаем расписание…</div></div>
         </section>
 
@@ -127,9 +142,12 @@
           <div class="workspace-grid">
           <section class="panel groups-panel" aria-labelledby="groups-title">
             <div class="panel-heading">
-              <div><h3 id="groups-title">Группы</h3><p>Выберите свою группу</p></div>
+              <div><h3 id="groups-title">Группы</h3>
+                <label class="my-groups"><input type="checkbox" id="my-groups" disabled> Только мои группы</label>
+              </div>
               <span id="group-count" class="count">—</span>
             </div>
+            <p id="group-filter-status" role="status" hidden></p>
             <div id="groups" class="item-list"><div class="empty">Загружаем группы…</div></div>
           </section>
 
