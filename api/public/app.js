@@ -188,7 +188,7 @@ async function openGroup(group) {
   }
 }
 
-async function openSubject(entryId, subject, group = currentGroup, restore = false, pairDate = "", savedId = null, verifiedJournal = null, resumeGrade = null) {
+async function openSubject(entryId, subject, group = currentGroup, restore = false, pairDate = "", savedId = null, verifiedJournal = null, resumeGrade = null, rosterState = {}) {
   const subjectId = subject.id ?? subject.scheduleSubjectId;
   if (!entryId || !subjectId) return;
   const groupId = Number(group?.id ?? group?.studentGroupId ?? currentGroup?.id ?? currentGroup?.studentGroupId);
@@ -240,9 +240,10 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
       editAttendance: (student, lesson) => gradeDialog(student, lesson, {...address, editable, attendance},
         journal => context.refresh(null, journal), null, true),
       current: () => version === journalVersion && !journalPanel.hidden,
-      refresh: (id, journal, resume) => openSubject(entryId, subject, group, true, pairDate, id, journal, resume),
+      refresh: (id, journal, resume) => openSubject(entryId, subject, group, true, pairDate, id, journal, resume, rosterState),
     };
-    const students = subgroupControls({
+    const students = await subgroupControls({
+      subject, rosterState, current: context.current,
       profileId: profile?.key || (document.documentElement.hasAttribute("data-preview") ? "preview" : null),
       address, students: model.students, title: document.querySelector("#journal-title").textContent,
       selected: selectedSubgroup, tools: journalTools,
@@ -252,6 +253,7 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
         else void context.refresh(null, model);
       },
     });
+    if (version !== journalVersion) return;
     const table = renderGradebookTable({...model, students}, editable || attendance ? (student, lesson) => {
       if (version !== journalVersion) return;
       gradeDialog(student, lesson, {
@@ -365,7 +367,7 @@ function emptyForAttendance(student, lesson) {
 
 function canEditCell(student, lesson) {
   const date = day(lesson);
-  return lesson.id && student.id &&
+  return !student.outsideJournal && lesson.id && student.id &&
     (student.startDate === null || (student.startDate && date >= String(student.startDate).slice(0, 10))) &&
     (!student.endDate || date < String(student.endDate).slice(0, 10)) &&
     (lesson.markSets == null || typeof lesson.markSets === "object") &&
@@ -1214,11 +1216,12 @@ function fillGradebook(table, students, lessons, labels, availableKeys, context,
     if (number) nameLine.append(number);
     nameLine.append(name);
     nameCell.append(nameLine);
+    if (student.outsideJournal) nameCell.append(create("small", "outside-journal", "Нет в этом журнале"));
     row.append(nameCell);
 
     for (const lesson of lessons) {
       const cell = create("td", "mark-cell");
-      const set = lesson.markSets?.[student.id] || lesson.markSets?.[String(student.id)] || {};
+      const set = student.outsideJournal ? {} : lesson.markSets?.[student.id] || {};
       const markValues = Object.values(set.marks || {}).filter((mark) => mark && mark.value !== null && mark.value !== undefined && String(mark.value) !== "");
       if (set.absenceType) {
         const absence = create("span", "mark-badge " + absenceClass(set.absenceType), absenceLabel(set.absenceType));

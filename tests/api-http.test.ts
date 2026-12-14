@@ -82,6 +82,8 @@ test("HTTP API связывает вход, сохранение оценки, �
   assert.equal(result.verified,true);
   assert.equal(result.journal.lessons[0].markSets[5].marks[6].value,"Five");
   const journal=await (await fetch(base+"/api/gradebook/entries/1/subjects/2",{headers:auth})).json();
+  const roster=await (await fetch(base+"/api/gradebook/entries/1/subjects/2/students",{headers:auth})).json();
+  assert.deepEqual(roster,[{id:5,name:"Учебный студент"}]);
   assert.equal(journal.lessons[0].markSets[5].marks[6].value,"Five");
   const expected = journal.lessons[0].markSets[5];
   assert.equal(expected.writeCount,undefined);
@@ -310,6 +312,92 @@ test("Подгруппы сохраняют состав по ID, огранич
     await page.locator(".subgroup-filter").selectOption("none");
     await expect(page.locator(".student-fullname")).toHaveText(["Студент 3"]);
     assert.ok(!JSON.stringify(await page.evaluate(() => ({...localStorage}))).includes("Студент"));
+  } finally { await browser.close(); }
+}));
+
+test("Подгруппы объединяют журналы одного периода и позволяют добавить студента из всей группы", {timeout: 30000}, () => withServer(true, async base => {
+  const browser = await chromium.launch({channel: "chromium"});
+  try {
+    const page = await browser.newPage({viewport: {width: 360, height: 740}});
+    const students = [1, 2, 3].map(id => ({id, name: "Студент " + id, startDate: null}));
+    const subjects = [{id: 2, name: "Дизайн/1 подгр.", editable: true},
+      {id: 3, name: "Дизайн (2 подгруппа)", editable: true}, {id: 4, name: "История"}];
+    let active = subjects[0];
+    const reads: string[] = [];
+    await page.route("**/api/schedule/timetable?*", route => {
+      const date = new URL(route.request().url()).searchParams.get("from");
+      const pair = {studentGroup: {id: 1, name: "351"}, scheduleSubject: active};
+      return route.fulfill({json: {days: [{date, lessons: [{startTime:"08:00", lessons: [pair]}]}]}});
+    });
+    await page.route("**/api/gradebook/groups/1/entries", route => route.fulfill({json: [
+      {id: 4, startDate: "2000-01-01", endDate: "2099-12-31", scheduleSubjects: subjects},
+      {id: 5, startDate: "1990-01-01", endDate: "1999-12-31", scheduleSubjects: subjects},
+    ]}));
+    await page.route("**/api/gradebook/entries/*/subjects/*/students", route => {
+      const path = new URL(route.request().url()).pathname;
+      reads.push(path);
+      const id = Number(path.split("/").at(-2));
+      return route.fulfill({json: id === 4 ? students : [students[id - 2]]});
+    });
+    await page.route("**/api/gradebook/entries/4/subjects/*", route => route.fulfill({json: {
+      students: [students[active.id - 2]],
+      lessons: [{id: 5, date: "2026-12-10", tasks: [{id: 6, topic: "Макет"}]}]
+    }}));
+    const edit = page.getByRole("button", {name: "Подгруппы", exact: true});
+    await page.goto(base);
+    await page.locator("#today-content .lesson-card").first().click();
+    await edit.click();
+    await expect(page.locator(".roster-row:visible")).toHaveCount(3);
+    await expect(page.getByLabel("Студент 2", {exact: true})).toHaveValue("2");
+    await page.locator(".roster-tabs button").filter({hasText: "1-я"}).click();
+    await page.getByRole("button", {name: /Добавить из группы/}).click();
+    await page.getByRole("button", {name: "Добавить в 1-ю"}).click();
+    await page.getByRole("button", {name: "Сохранить состав"}).click();
+    await expect(page.locator(".student-fullname")).toHaveText(["Студент 1", "Студент 3"]);
+    await expect(page.locator(".edit-mark")).toHaveCount(1);
+    await expect(page.locator(".outside-journal")).toHaveText("Нет в этом журнале");
+    assert.equal(reads.length, 2);
+    active = subjects[1];
+    await page.goto(base);
+    await page.reload();
+    await page.locator("#today-content .lesson-card").first().click();
+    await page.locator(".subgroup-filter").selectOption("1");
+    await expect(page.locator(".student-fullname")).toHaveText(["Студент 1", "Студент 3"]);
+    await expect(page.locator(".edit-mark")).toHaveCount(0);
+    await edit.click();
+    await expect(page.getByLabel("Студент 3", {exact: true})).toHaveValue("1");
+    assert.ok(reads.every(path => path.includes("/entries/4/")));
+    assert.ok(!JSON.stringify(await page.evaluate(() => ({...localStorage}))).includes("Студент"));
+  } finally { await browser.close(); }
+}));
+
+test("Расписание выравнивает все дни и показывает длинный день целиком", {timeout: 30000}, () => withServer(true, async base => {
+  const browser = await chromium.launch({channel: "chromium"});
+  try {
+    const page = await browser.newPage();
+    await page.route("**/api/schedule/timetable?*", route => {
+      const date = new URL(route.request().url()).searchParams.get("from");
+      const lessons = Array.from({length: 5}, (_, i) => ({
+        startTime: (8 + 2 * i) + ":00", lessons: [{studentGroup: {id:1, name:"351"},
+          scheduleSubject: {id:2, name:"Графический дизайн и мультимедиа/1 подгр. " + (i + 1)}}],
+      }));
+      return route.fulfill({json: {days: [{date, lessons}]}});
+    });
+    await page.goto(base);
+    await page.locator('a[href="#schedule"]').click();
+    const cards = page.locator(".day-card");
+    await expect(cards).toHaveCount(14);
+    for (const width of [1366, 1051, 768, 360, 320]) {
+      await page.setViewportSize({width, height: 760});
+      const sizes = await cards.evaluateAll(list => list.map(el => [el.clientWidth, el.clientHeight].join("x")));
+      assert.equal(new Set(sizes).size, 1);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    }
+    await page.locator(".day-details").click();
+    await expect(page.locator(".day-dialog .lesson-card")).toHaveCount(5);
+    await page.locator(".day-dialog .lesson-card").last().click();
+    await expect(page.locator(".day-dialog")).toHaveCount(0);
+    await expect(page.locator(".gradebook-table")).toBeVisible();
   } finally { await browser.close(); }
 }));
 

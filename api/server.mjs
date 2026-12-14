@@ -345,12 +345,12 @@ async function handleApi(request, response, url) {
     return;
   }
 
-  match = pathname.match(/^\/api\/gradebook\/entries\/([^/]+)\/subjects\/([^/]+)$/);
+  match = pathname.match(/^\/api\/gradebook\/entries\/([^/]+)\/subjects\/([^/]+)(\/students)?$/);
   if (match && request.method === "GET") {
     const entryId = numericId(match[1]);
     const subjectId = numericId(match[2]);
     if (!entryId || !subjectId) throw new PortalError("Некорректный идентификатор предмета.", 400);
-    sendJson(response, 200, journalView(await active.client.getSubjectJournal(entryId, subjectId)));
+    sendJson(response, 200, journalView(await active.client.getSubjectJournal(entryId, subjectId), !!match[3]));
     return;
   }
 

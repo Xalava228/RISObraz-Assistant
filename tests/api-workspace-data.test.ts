@@ -24,6 +24,14 @@ test("Расписание сохраняет связь с предметом, 
   assert.doesNotMatch(JSON.stringify({teachers,groups,entries,schedule}),/hidden/);
 });
 
+test("Из общего состава периода передаются только имена и идентификаторы", () => {
+  const [entry] = entriesView([{id: 4, students: [
+    {id: 11, personName: {lastName: "Иванов", phone: "hidden"}, averageScore: 4},
+    {id: 12, fullName: "Петров Пётр", email: "hidden", number: 5},
+  ]}], false);
+  assert.deepEqual(entry.students, [{id: 11, personName: {lastName: "Иванов"}}, {id: 12, fullName: "Петров Пётр"}]);
+});
+
 test("Журнал сохраняет выбор задания и КТП без передачи служебных полей", () => {
   const raw = {
     students:[{id:1,personName:{firstName:"Анна",email:"hidden"},startDate:null,averageScore:4.5}],

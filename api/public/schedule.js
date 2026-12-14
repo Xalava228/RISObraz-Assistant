@@ -59,15 +59,50 @@ export function createSchedule(workspace, openScheduleJournal, onFilterChange) {
       if (weekend) card.classList.add("weekend");
       if (date === today) card.classList.add("today");
       const heading = create("div", "day-heading");
-      const weekday=create("strong","day-weekday",dateObject.toLocaleDateString("ru-RU",{weekday:"short"}));
+      const weekday = create("strong", "day-weekday");
+      weekday.append(create("span", "day-long", dateObject.toLocaleDateString("ru-RU", {weekday: "long"})),
+        create("span", "day-short", dateObject.toLocaleDateString("ru-RU", {weekday: "short"})));
       const dateLabel = create("time", "day-date", date.split("-").reverse().join("."));
       dateLabel.dateTime = date;
       heading.append(weekday, dateLabel);
       if (date === today) heading.append(create("span", "day-today", "Сегодня"));
-      card.append(heading, renderScheduleLessons(byDate.get(date), date));
+      const body = renderScheduleLessons(byDate.get(date), date);
+      const count = body.querySelectorAll(".lesson-card").length;
+      if (count) {
+        const unit = {one: "пара", few: "пары", many: "пар"}[new Intl.PluralRules("ru").select(count)];
+        const details = create("button", "day-details", (count > 2 ? "Все " : "") + count + " " + unit);
+        details.append(icon("right"));
+        details.setAttribute("aria-haspopup", "dialog");
+        details.setAttribute("aria-label", "Все пары за " + dateLabel.textContent + " (" + count + ")");
+        details.onclick = () => showDay(byDate.get(date), date, dateObject);
+        heading.append(details);
+      }
+      card.append(heading, body);
       week.append(card);
     }
     scheduleContent.append(grid);
+    for (const active of grid.querySelectorAll(".current-lesson")) revealLesson(active);
+  }
+
+  function revealLesson(card) {
+    const body = card.parentElement;
+    if (!body?.closest(".schedule-week") || !body.clientHeight) return;
+    const offset = card.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    if (offset >= body.clientHeight || offset < 0) body.scrollTop += offset;
+  }
+
+  function showDay(entry, date, dateObject) {
+    const dialog = create("dialog", "grade-dialog day-dialog");
+    const title = dateObject.toLocaleDateString("ru-RU", {weekday: "long", day: "numeric", month: "long"});
+    dialog.setAttribute("aria-label", title);
+    const close = create("button", "secondary-button", "Закрыть");
+    close.onclick = () => dialog.close();
+    const header = create("div", "day-dialog-header");
+    header.append(create("h2", "", title), close);
+    dialog.append(header, renderScheduleLessons(entry, date, true));
+    dialog.onclose = () => dialog.remove();
+    workspace.append(dialog);
+    dialog.showModal();
   }
 
   function clockMinute(value) {
@@ -79,6 +114,7 @@ export function createSchedule(workspace, openScheduleJournal, onFilterChange) {
   function updateLessonClock(card, today, minute) {
     const {date, start, end} = card.dataset;
     const active = date === today && minute >= Number(start) && minute < Number(end);
+    if (active && !card.classList.contains("current-lesson")) revealLesson(card);
     card.classList.toggle("current-lesson", active);
     const label = card.querySelector(".lesson-live");
     label.hidden = !active;
@@ -105,7 +141,7 @@ export function createSchedule(workspace, openScheduleJournal, onFilterChange) {
       const current = card.querySelector("time").dateTime === today;
       if (card.classList.contains("today") === current) continue;
       card.classList.toggle("today", current);
-      if (current) card.querySelector(".day-heading").append(create("span", "day-today", "Сегодня"));
+      if (current) card.querySelector(".day-date").after(create("span", "day-today", "Сегодня"));
       else card.querySelector(".day-today")?.remove();
     }
     if (!workspace.hidden && !document.querySelector("#home").hidden && appliedTeacher &&
@@ -156,7 +192,7 @@ export function createSchedule(workspace, openScheduleJournal, onFilterChange) {
       const details = [groupLabel, room];
       if (detailed) {
         if (group?.name || group?.code) details[0] = "Группа " + groupLabel;
-        if (room && !/^ауд/i.test(room)) details[1] = "Ауд. " + room;
+        if (room && !/(^|\s)ауд/i.test(room) && !room.includes(" · ")) details[1] = "Ауд. " + room;
         if (lesson.subgroup?.name) details.push(lesson.subgroup.name);
         if (lesson.lessonType?.name) details.push(lesson.lessonType.name);
       }
@@ -177,7 +213,10 @@ export function createSchedule(workspace, openScheduleJournal, onFilterChange) {
         const action = create("span", "lesson-action", "Открыть журнал");
         action.append(icon("forward"));
         button.append(action);
-        button.addEventListener("click", () => openScheduleJournal(groupId, subjectId, group, date, subject));
+        button.addEventListener("click", () => {
+          button.closest(".day-dialog")?.close();
+          openScheduleJournal(groupId, subjectId, group, date, subject);
+        });
       }
       body.append(button);
     }

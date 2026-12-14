@@ -16,7 +16,7 @@ export function displayName(value, fallback = "Без названия") {
     const parts = [person.lastName || person.surname, person.firstName || person.name, person.middleName || person.patronymic].filter(Boolean);
     if (parts.length) return parts.join(" ");
   }
-  return String(value.name || value.title || value.groupName || value.displayName || (typeof person === "string" ? person : "") || value.code || fallback);
+  return String(value.name || value.title || value.groupName || value.displayName || value.fullName || (typeof person === "string" ? person : "") || value.code || fallback);
 }
 
 export function icon(name, extra = "") {

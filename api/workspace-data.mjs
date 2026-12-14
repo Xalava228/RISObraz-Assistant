@@ -30,8 +30,10 @@ const subject = row => fields(row, ["id", "scheduleSubjectId", "editable", "isAt
 
 export const groupsView = raw => list(raw, ["studentGroups", "groups"]).map(group);
 export const teachersView = raw => list(raw, ["teachers"]).map(row => person(row, ["id", "teacherId"]));
+const rosterView = students => students.map(row => person(row, ["id"]));
 export const entriesView = (raw, writable) => list(raw, ["entries", "terms", "studentGroupEntries"]).map(entry => ({
   ...fields(entry, ["id", "startDate", "endDate", "termType", "termNumber"]),
+  ...(Array.isArray(entry.students) && entry.students.length ? {students: rosterView(entry.students)} : {}),
   scheduleSubjects: (entry.scheduleSubjects ?? entry.subjects ?? []).map(item => writable ? subject(item) :
     {...subject(item), editable: false, isAttendanceEditable: false}),
 }));
@@ -95,8 +97,9 @@ function lessonView(lesson) {
   return view;
 }
 
-export function journalView(raw) {
+export function journalView(raw, rosterOnly = false) {
   const data = raw?.gradebook ?? raw?.data?.gradebook ?? raw?.data ?? raw;
+  if (rosterOnly) return rosterView(data.students);
   const program = data.workingProgram;
   return {
     students: data.students.map(row => person(row, ["id", "number", "startDate", "endDate", "averageScore"])),
