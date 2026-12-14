@@ -468,9 +468,15 @@ body:has(#login-view:not([hidden])) .connection .dot { background: var(--red); }
 .schedule-week .day-weekday {margin:0;text-transform:capitalize;font-size:23px;letter-spacing:0;font-weight:550;color:var(--ink)}
 .schedule-week .day-date {font-size:12px}
 .schedule-week .day-today {position:static}
-.schedule-week .day-body {padding:7px;gap:7px;justify-content:center;min-width:0}
+.schedule-week .day-body {padding:0;gap:0;justify-content:center;min-width:0}
 .schedule-week .day-empty {margin:0;text-align:left;padding:8px;color: var(--muted);font-size:14px}
-.schedule-week .lesson-card {display:grid;grid-template-columns:6.25rem minmax(0,1fr);gap:3px 8px;padding:10px;background:var(--raised);border:1px solid var(--line);border-radius:7px}
+.schedule-week .lesson-card {
+  display: grid; grid-template-columns: 6.25rem minmax(0, 1fr); gap: 3px 8px;
+  flex: 1 0 auto; align-content: center; padding: 10px 12px;
+  background: transparent; border: 0; border-radius: 0;
+}
+.schedule-week .lesson-card + .lesson-card { border-top: 1px solid var(--line); }
+.schedule-week .lesson-card:focus-visible { outline-offset: -3px; }
 .schedule-week .lesson-name {font-size:16px;overflow-wrap:anywhere}
 .schedule-week .lesson-meta,.schedule-week .lesson-action {grid-column:2}
 .schedule-week :is(.lesson-meta, .lesson-action) { color: var(--muted); }
@@ -533,7 +539,7 @@ body:has(#login-view:not([hidden])) .connection .dot { background: var(--red); }
 .schedule-week { gap: 12px; align-content: start; }
 .week-title { margin: 0; padding: 12px 14px; background: var(--raised); color: var(--ink); border-radius: 8px; }
 .schedule-week .day-card { border: 1px solid var(--line); border-radius: 9px; }
-.schedule-week .day-heading { min-width: max-content; padding-inline: .75rem; background: var(--canvas); }
+.schedule-week .day-heading { min-width: max-content; padding-inline: .75rem; background: transparent; }
 .schedule-week .day-date { display: block; white-space: nowrap; font-size: .8125rem; color: var(--muted); }
 .schedule-week .day-card.today { background: var(--surface); }
 .schedule-week .day-card.weekend:not(.today), .schedule-week .day-card.weekend:not(.today) .day-heading { background: var(--canvas); }

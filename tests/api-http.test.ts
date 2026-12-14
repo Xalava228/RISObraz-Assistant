@@ -393,6 +393,14 @@ test("Расписание показывает все пары без прок�
       await page.setViewportSize({width, height: 760});
       const heights = await cards.evaluateAll(list => list.map(el => el.clientHeight));
       assert.ok(heights[0] > heights[1]);
+      const joined = await cards.first().evaluate(day => {
+        const date = day.querySelector(".day-heading")!.getBoundingClientRect();
+        const rows = [...day.querySelectorAll(".lesson-card")].map(el => el.getBoundingClientRect());
+        return rows.every((row, i) => row.left === date.right &&
+          row.top === (i ? rows[i - 1].bottom : date.top) && row.right === day.getBoundingClientRect().right - day.clientLeft)
+          && rows.at(-1)!.bottom === date.bottom;
+      });
+      assert.ok(joined, "Зазоры между датой и парами при ширине " + width);
       assert.ok(await cards.first().locator(".day-body, .day-date, .lesson-card, .lesson-name").evaluateAll(
         nodes => nodes.every(el => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1)
       ), "Обрезано содержимое при ширине " + width);
