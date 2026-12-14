@@ -355,7 +355,7 @@ test("Подгруппы объединяют журналы одного пер
     await page.getByRole("button", {name: "Сохранить состав"}).click();
     await expect(page.locator(".student-fullname")).toHaveText(["Студент 1", "Студент 3"]);
     await expect(page.locator(".edit-mark")).toHaveCount(1);
-    await expect(page.locator(".outside-journal")).toHaveText("Нет в этом журнале");
+    await expect(page.locator(".gradebook-table .outside-journal")).toHaveText("Нет в этом журнале");
     assert.equal(reads.length, 2);
     active = subjects[1];
     await page.goto(base);

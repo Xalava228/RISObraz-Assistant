@@ -182,7 +182,7 @@ function editRoster(source, title, refresh) {
         if (numbers.has(roster[student.id])) select.value = String(roster[student.id]);
         select.onchange = update;
         const assign = create("button", "secondary-button");
-        const previous = create("small", "outside-journal");
+        const previous = create("small", "roster-membership");
         fields.set(student.id, {row, select, previous, assign, name});
         const label = create("span", "", name);
         label.append(previous);

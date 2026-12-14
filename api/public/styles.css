@@ -751,7 +751,7 @@ details[open] > summary .disclosure { transform:rotate(180deg); }
 }
 .roster-row > span { overflow-wrap: anywhere; }
 .roster-row select:valid:not(:has(option:first-child:checked)) { color: var(--accent); background: var(--selected); }
-.outside-journal { display: block; color: var(--muted); font-weight: 400; }
+.outside-journal, .roster-membership { display: block; color: var(--muted); font-weight: 400; }
 .roster-list { overflow-y: auto; min-height: 100px; overscroll-behavior: contain; }
 .roster-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(9.75rem, 42%); align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
 .roster-dialog .dialog-status:not(:empty) { padding-block: 8px; }
