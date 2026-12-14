@@ -371,7 +371,7 @@ test("Подгруппы объединяют журналы одного пер
   } finally { await browser.close(); }
 }));
 
-test("Расписание выравнивает все дни и показывает длинный день целиком", {timeout: 30000}, () => withServer(true, async base => {
+test("Расписание показывает все пары без прокрутки внутри дня и открывает журнал напрямую", {timeout: 30000}, () => withServer(true, async base => {
   const browser = await chromium.launch({channel: "chromium"});
   try {
     const page = await browser.newPage();
@@ -387,16 +387,18 @@ test("Расписание выравнивает все дни и показы�
     await page.locator('a[href="#schedule"]').click();
     const cards = page.locator(".day-card");
     await expect(cards).toHaveCount(14);
-    for (const width of [1366, 1051, 768, 360, 320]) {
+    const lessons = cards.first().locator(".lesson-card");
+    await expect(lessons).toHaveCount(5);
+    for (const width of [1920, 1366, 1051, 768, 521, 360, 320]) {
       await page.setViewportSize({width, height: 760});
-      const sizes = await cards.evaluateAll(list => list.map(el => [el.clientWidth, el.clientHeight].join("x")));
-      assert.equal(new Set(sizes).size, 1);
+      const heights = await cards.evaluateAll(list => list.map(el => el.clientHeight));
+      assert.ok(heights[0] > heights[1]);
+      assert.ok(await cards.first().locator(".day-body, .day-date, .lesson-card, .lesson-name").evaluateAll(
+        nodes => nodes.every(el => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1)
+      ), "Обрезано содержимое при ширине " + width);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     }
-    await page.locator(".day-details").click();
-    await expect(page.locator(".day-dialog .lesson-card")).toHaveCount(5);
-    await page.locator(".day-dialog .lesson-card").last().click();
-    await expect(page.locator(".day-dialog")).toHaveCount(0);
+    await lessons.last().click();
     await expect(page.locator(".gradebook-table")).toBeVisible();
   } finally { await browser.close(); }
 }));

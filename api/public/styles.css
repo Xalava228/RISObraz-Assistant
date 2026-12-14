@@ -249,6 +249,17 @@ body:has(#login-view:not([hidden])) .connection .dot { background: var(--red); }
 .icon-button { width: var(--touch); height: var(--touch); display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); background: var(--surface); font-size: 24px; line-height: 1; }
 .schedule-content { padding: clamp(10px, 2vw, 18px); }
 .schedule-grid { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 18px; }
+.day-card { min-height: 236px; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: none; }
+.day-card.weekend { background: var(--raised); }
+.day-card.today { border-color: var(--line); box-shadow: none; }
+.day-heading { position: relative; padding: 13px 13px 11px; border-bottom: 1px solid var(--line); background: var(--raised); }
+.day-card.weekend .day-heading { background: var(--raised); }
+.day-card.today .day-heading { background: var(--raised); }
+.day-weekday { display: block; margin-bottom: 5px; color: var(--muted); font-size: 10px; font-weight: 760; letter-spacing: .08em; text-transform: uppercase; }
+.day-date { display: flex; align-items: baseline; gap: 5px; color: var(--muted); }
+.day-date strong { font-size: 25px; font-weight: 760; letter-spacing: -.025em; line-height: 1; }
+.day-date span { color: var(--muted); font-size: 12px; font-weight: 620; }
+.day-today { position: absolute; top: 11px; right: 10px; padding: 3px 6px; border-radius: 20px; color: var(--muted); background: var(--raised); font-size: 8px; font-weight: 780; letter-spacing: .06em; text-transform: uppercase; }
 .day-body { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 10px; }
 .day-empty { margin: auto; padding: 18px 4px; color: var(--muted); font-size: 11px; text-align: center; }
 .lesson-card { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0; padding: 11px 11px 10px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: var(--raised); text-align: left; transition: background-color .14s ease; }
@@ -438,6 +449,9 @@ body:has(#login-view:not([hidden])) .connection .dot { background: var(--red); }
 .student-fullname {white-space:normal;overflow-wrap:anywhere;line-height:1.45}
 .ktp-activities li {flex:1}
 .ktp-activity-action {margin-top:auto;align-self:stretch}
+.schedule-grid .lesson-name {font-size:17px;line-height:1.45}
+.schedule-grid .lesson-meta,.schedule-grid .lesson-time {font-size:14px}
+.schedule-grid .day-card:has(.day-empty) {min-height:0}
 .ktp-list { grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr)); grid-auto-rows: auto; align-content: start; max-height: none; overflow: visible; }
 .ktp-activities {padding:10px}
 .ktp-activity-name {font-size:16px;line-height:1.45}
@@ -447,84 +461,31 @@ body:has(#login-view:not([hidden])) .connection .dot { background: var(--red); }
 .ktp-heading-meta, .ktp-topic-stat span { color: var(--muted); font-size: .75rem; }
 .ktp-topic-copy, .ktp-activity-main { overflow-wrap: anywhere; }
 .ktp-assign { min-height: var(--touch); font-size: .875rem; }
-.schedule-week {
-  min-width: 0; display: grid; align-content: start; gap: 14px; container-type: inline-size;
-  --slot: 5.25rem;
-}
-.week-title {
-  margin: 0; display: flex; align-items: center; gap: 12px; min-height: 3rem;
-  color: var(--ink); font-size: 1.0625rem; line-height: 1.3;
-}
-.week-title::after { content: ""; height: 1px; background: var(--line); flex: 1; }
-.day-card { overflow: hidden; min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-.day-heading {
-  display: flex; align-items: center; gap: .75rem; height: 3rem; padding: 0 1rem;
-  border-bottom: 1px solid var(--line); background: var(--raised);
-}
-.day-weekday span, .day-dialog h2::first-letter { text-transform: capitalize; }
-.day-short { display: none; }
-.day-date { white-space: nowrap; color: var(--muted); font-size: .875rem; }
-.day-card.today { border-color: var(--accent); }
-.today .day-heading { background: var(--selected); }
-.day-today { color: var(--accent); font-size: .8125rem; font-weight: 650; }
-.day-details {
-  display: inline-flex; align-items: center; gap: 4px; background: transparent; color: var(--accent);
-  font-size: .875rem; font-weight: 650; border: none; margin-left: auto; padding: 0; min-height: var(--touch);
-}
-.day-details:hover { text-decoration: underline; }
-.schedule-week .day-body {
-  display: flex; flex-direction: column; min-width: 0; height: calc(2 * var(--slot));
-  padding: 0; gap: 0; overflow-y: auto; scrollbar-width: thin; scroll-snap-type: y proximity;
-}
-.schedule-week .day-empty { color: var(--muted); font-size: .9375rem; }
-.weekend .day-body:has(.day-empty) { background: var(--stripe); }
-.schedule-week .lesson-card {
-  display: grid; grid-template-columns: 6.25rem minmax(0, 1fr) 1.125rem; gap: 4px .875rem;
-  align-content: center; align-items: center; flex: 0 0 var(--slot); min-height: 0; scroll-snap-align: start;
-  padding: 0 1rem; border: none; background: transparent; border-radius: 0; outline-offset: -3px;
-}
-.schedule-week .lesson-card + .lesson-card { border-top: 1px solid var(--line); }
-.schedule-week .lesson-clock { grid-row: 1/3; }
-.schedule-week .lesson-time { font-size: .875rem; white-space: nowrap; }
-.schedule-week .lesson-name {
-  font-size: .9375rem; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
-}
-.schedule-week .lesson-meta {
-  grid-column: 2; font-size: .875rem; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;
-}
-.schedule-week .lesson-action { grid-area: 1/3/3/4; margin: 0; padding: 0; font-size: 0; color: var(--accent); }
-.day-dialog { width: min(40rem, calc(100% - 24px)); }
-.day-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-.day-dialog-header .secondary-button { flex: none; white-space: nowrap; }
-.day-dialog-header h2 { font-size: 1.125rem; }
-.day-dialog .day-body { padding: 0; }
-.day-dialog .lesson-card { padding: 1rem; }
-.day-dialog .lesson-name { font-size: 1rem; overflow-wrap: anywhere; }
-.day-dialog .lesson-meta, .day-dialog .lesson-clock { display: flex; flex-wrap: wrap; gap: 4px 14px; }
-.day-dialog .lesson-time, .day-dialog .lesson-meta, .day-dialog .lesson-action { font-size: .9375rem; }
-.day-dialog .lesson-action { color: var(--accent); }
-.day-dialog .current-lesson { background: var(--issued-bg); }
-@container (max-width: 28rem) {
-  .day-heading { padding-inline: .75rem; gap: .5rem; }
-  .day-long { display: none; }
-  .day-short { display: inline; }
-  .schedule-week .day-body { --slot: 6.75rem; }
-  .schedule-week .lesson-card { grid-template-columns: minmax(0, 1fr) 1.125rem; gap: 2px 6px; padding-inline: .75rem; }
-  .schedule-week .lesson-clock { grid-row: 1; display: flex; gap: 8px; align-items: center; }
-  .schedule-week .lesson-live { font-size: .75rem; }
-  .schedule-week .lesson-meta { grid-column: 1; }
-  .schedule-week .lesson-action { grid-area: 1/2/4/3; }
-}
-@container (max-width: 19rem) {
-  .day-heading { padding-inline: .5rem; gap: .375rem; }
-  .day-details, .day-date, .day-today { font-size: .75rem; }
-  .day-details .ui-icon { display: none; }
-}
+.schedule-week {min-width:0;display:grid;gap:6px}
+.week-title {margin:4px 0 7px;color:var(--accent);font-size:17px}
+.schedule-week .day-card {min-height:64px;display:grid;grid-template-columns:max-content minmax(0,1fr);border-radius:6px}
+.schedule-week .day-heading {display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding:8px;gap:3px;border:0;border-right:1px solid var(--line)}
+.schedule-week .day-weekday {margin:0;text-transform:capitalize;font-size:23px;letter-spacing:0;font-weight:550;color:var(--ink)}
+.schedule-week .day-date {font-size:12px}
+.schedule-week .day-today {position:static}
+.schedule-week .day-body {padding:7px;gap:7px;justify-content:center;min-width:0}
+.schedule-week .day-empty {margin:0;text-align:left;padding:8px;color: var(--muted);font-size:14px}
+.schedule-week .lesson-card {display:grid;grid-template-columns:6.25rem minmax(0,1fr);gap:3px 8px;padding:10px;background:var(--raised);border:1px solid var(--line);border-radius:7px}
+.schedule-week .lesson-name {font-size:16px;overflow-wrap:anywhere}
+.schedule-week .lesson-meta,.schedule-week .lesson-action {grid-column:2}
+.schedule-week :is(.lesson-meta, .lesson-action) { color: var(--muted); }
+.schedule-week .lesson-action { color: var(--accent); font-size: .8125rem; }
+.schedule-week .lesson-card { min-height: var(--touch); }
+.schedule-week .day-card { box-shadow: none; }
+.schedule-week .day-card.today { border-color: var(--line); background: var(--raised); box-shadow: none; }
+.schedule-week .day-card.today .day-heading { background: var(--selected); }
 .schedule-grid, .gradebook-table, .journal-hours { font-variant-numeric: tabular-nums; }
 #schedule, #gradebook, #journal-panel, .ktp-read-panel { scroll-margin-block-start: 12px; }
 
 @media (max-width: 520px) {
+  .schedule-week .day-card { grid-template-columns: max-content minmax(0, 1fr); }
+  .schedule-week .lesson-card { grid-template-columns: minmax(0, 1fr); }
+  .schedule-week .lesson-meta, .schedule-week .lesson-action { grid-column: 1; }
   .student-name { gap: 4px; }
   .student-fullname { font-size: .8125rem; }
   .grade-dialog { margin: auto auto max(8px, env(safe-area-inset-bottom)); }
@@ -569,6 +530,17 @@ body:has(#login-view:not([hidden])) .connection .dot { background: var(--red); }
   .toast, .lesson-card { transition: none; }
 }
 
+.schedule-week { gap: 12px; align-content: start; }
+.week-title { margin: 0; padding: 12px 14px; background: var(--raised); color: var(--ink); border-radius: 8px; }
+.schedule-week .day-card { border: 1px solid var(--line); border-radius: 9px; }
+.schedule-week .day-heading { min-width: max-content; padding-inline: .75rem; background: var(--canvas); }
+.schedule-week .day-date { display: block; white-space: nowrap; font-size: .8125rem; color: var(--muted); }
+.schedule-week .day-card.today { background: var(--surface); }
+.schedule-week .day-card.weekend:not(.today), .schedule-week .day-card.weekend:not(.today) .day-heading { background: var(--canvas); }
+.schedule-week .day-card.today .day-heading { background: var(--selected); }
+.schedule-week .today .day-weekday { color: var(--accent); }
+.schedule-week .day-today { background: transparent; padding: 0; color: var(--accent); font-size: .6875rem; }
+.schedule-week .day-card.today { border-color: var(--accent); }
 .lesson-meta, .lesson-time, .item-title, .item-meta, .dialog-field, .grade-dialog h2 { overflow-wrap: anywhere; min-width: 0; }
 .lesson-time { color: var(--accent); }
 .panel, .login-card, .catalog { border-radius: 14px; }
@@ -602,6 +574,7 @@ body:has(#login-view:not([hidden])) .connection .dot { background: var(--red); }
 }
 .grade-dialog input::placeholder, .login-card input::placeholder { color: var(--muted); opacity: 1; }
 @media (max-width: 520px) {
+  .schedule-week .day-heading { padding-inline: .5rem; }
   .grade-dialog .dialog-field select, .grade-dialog .dialog-field input { font-size: 16px; }
   .dialog-actions > button { min-width: 0; overflow-wrap: anywhere; }
 }
