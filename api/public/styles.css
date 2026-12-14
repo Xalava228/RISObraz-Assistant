@@ -127,7 +127,7 @@ button:disabled { cursor: not-allowed; opacity: .56; }
   body:has(.grade-dialog:modal) .waves { z-index: 6; opacity: .84; }
   .grade-dialog::backdrop { --backdrop: rgb(3 9 19 / 38%); }
   [data-theme="light"] .grade-dialog::backdrop { --backdrop: rgb(16 32 58 / 22%); }
-  .home-panel .panel-heading { position: relative; isolation: isolate; }
+  .home-panel .panel-heading, .schedule-heading { position: relative; isolation: isolate; }
   .heading-waves {
     position: absolute;
     inset: 0 0 auto auto;
@@ -450,23 +450,65 @@ body:has(#login-view:not([hidden])) .connection .dot { background: var(--red); }
 .ktp-heading-meta, .ktp-topic-stat span { color: var(--muted); font-size: .75rem; }
 .ktp-topic-copy, .ktp-activity-main { overflow-wrap: anywhere; }
 .ktp-assign { min-height: var(--touch); font-size: .875rem; }
+.schedule-panel {
+  --week-base: #0c1628;
+  --week-day: #1b2c47;
+  --week-date: #203d68;
+  --week-time: #77dcff;
+  --week-wash: #163765;
+  --week-heading: #123d85;
+  --week-shadow: rgb(1 7 20 / 24%);
+  --day-divider: color-mix(in srgb, var(--ink) 12%, transparent);
+  background: var(--week-base);
+}
+[data-theme="light"] .schedule-panel {
+  --week-base: #edf3fc;
+  --week-day: #fff;
+  --week-date: #d7e7ff;
+  --week-time: #0054be;
+  --week-wash: #d4e5ff;
+  --week-heading: #b6d5ff;
+  --week-shadow: rgb(28 69 143 / 10%);
+}
+.schedule-heading {
+  background: linear-gradient(110deg, var(--week-wash), var(--week-heading) 70%, var(--week-wash));
+}
+.schedule-heading #week-caption { color: var(--ink); }
+.schedule-heading #apply-teacher { color: #fff; background: var(--brand-blue); border-color: transparent; }
+.schedule-heading #apply-teacher:enabled:hover { background: #004acb; }
+.schedule-panel .schedule-content {
+  background: radial-gradient(ellipse 75% 420px at 50% 0, color-mix(in srgb, var(--week-wash) 55%, transparent), transparent);
+}
 .schedule-week {
-  --day-divider: color-mix(in srgb, var(--ink) 10%, transparent);
   min-width: 0; display: grid; align-content: start; gap: 12px;
 }
 .week-title { margin: 0; padding: 4px 0; color: var(--ink); font-size: 17px; }
 .schedule-week .day-card {
   min-height: 64px; display: grid; grid-template-columns: max-content minmax(0, 1fr);
-  overflow: hidden; border-radius: 8px; background: color-mix(in srgb, var(--raised) 70%, var(--surface));
+  overflow: hidden; border-radius: 10px; background: var(--week-day);
+  box-shadow: 0 3px 10px var(--week-shadow);
 }
-.schedule-week .day-card.weekend:not(.today) { background: var(--canvas); }
+.schedule-week .day-card:has(.day-empty) {
+  background: color-mix(in srgb, var(--week-day) 36%, transparent);
+  box-shadow: none; color: var(--muted);
+}
+.schedule-week .day-card:has(.day-empty) .day-weekday { font-size: 17px; }
+.schedule-week .day-card:has(.day-empty) .day-heading { gap: 0; padding-block: 5px; }
 .schedule-week .day-heading {
   display: flex; flex-direction: column; justify-content: center; align-items: flex-start;
-  min-width: max-content; padding: 8px .75rem; gap: 3px; border-right: 1px solid var(--day-divider);
+  min-width: max-content; padding: 8px .75rem; gap: 3px;
 }
+.schedule-week .day-card:has(.lesson-card) .day-heading {
+  background: var(--week-date); color: var(--accent);
+}
+.schedule-week .day-card:has(.lesson-card) .day-date { color: var(--ink); }
 .schedule-week .day-weekday { text-transform: capitalize; font-size: 23px; font-weight: 550; }
 .schedule-week .day-date { white-space: nowrap; font-size: .8125rem; color: var(--muted); }
-.schedule-week .today .day-heading { background: var(--selected); color: var(--accent); border-color: transparent; }
+.schedule-week .day-card.today .day-heading {
+  background: linear-gradient(150deg, #146bfa, #1545bc); color: white;
+}
+.schedule-week .day-card.today .day-date { color: inherit; }
+.schedule-week .lesson-card:not(.current-lesson) .lesson-time { color: var(--week-time); }
 .schedule-week .day-today { font-size: .6875rem; font-weight: 780; letter-spacing: .06em; text-transform: uppercase; }
 .schedule-week .day-body {padding:0;gap:0;justify-content:center;min-width:0}
 .schedule-week .day-empty {margin:0;text-align:left;padding:8px;color: var(--muted);font-size:14px}
