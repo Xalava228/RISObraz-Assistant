@@ -50,7 +50,9 @@ export function createSchedule(workspace, openScheduleJournal, onFilterChange) {
       if (index % 7 === 0) {
         week=create("section","schedule-week");
         const period = formatWeekCaption(date, dates[Math.min(index + 6, dates.length - 1)]);
-        week.append(create("h3", "week-title", `Неделя ${weekNumber(date)} · ${period}`));
+        const title = create("h3", "week-title");
+        title.append(create("span", "", "Неделя " + weekNumber(date)), create("span", "week-period", period));
+        week.append(title);
         grid.append(week);
       }
       const card = create("section", "day-card");
@@ -60,7 +62,9 @@ export function createSchedule(workspace, openScheduleJournal, onFilterChange) {
       if (date === today) card.classList.add("today");
       const heading = create("div", "day-heading");
       const weekday=create("strong","day-weekday",dateObject.toLocaleDateString("ru-RU",{weekday:"short"}));
-      const dateLabel = create("time", "day-date", date.split("-").reverse().join("."));
+      const dateLabel = create("time", "day-date", String(dateObject.getDate()));
+      dateLabel.title = dateObject.toLocaleDateString("ru-RU", {dateStyle:"long"});
+      dateLabel.setAttribute("aria-label", dateLabel.title);
       dateLabel.dateTime = date;
       heading.append(weekday, dateLabel);
       if (date === today) heading.append(create("span", "day-today", "Сегодня"));
@@ -161,21 +165,21 @@ export function createSchedule(workspace, openScheduleJournal, onFilterChange) {
         if (lesson.lessonType?.name) details.push(lesson.lessonType.name);
       }
       const meta = create("span", "lesson-meta");
-      if (detailed) {
-        for (const [index, detail] of details.entries()) {
-          if (!detail) continue;
-          const part = create("span", "lesson-detail");
-          if (index < 2) part.append(icon(index === 0 ? "group" : "pin"));
-          part.append(detail);
-          meta.append(part);
-        }
-      } else {
-        meta.textContent = details.filter(Boolean).join(" · ");
+      for (const [index, detail] of details.entries()) {
+        if (!detail) continue;
+        const part = create("span", "lesson-detail");
+        if (index < 2) part.append(icon(index === 0 ? "group" : "pin"));
+        part.append(detail);
+        meta.append(part);
       }
       button.append(meta);
       if (groupId && subjectId) {
-        const action = create("span", "lesson-action", "Открыть журнал");
-        action.append(icon("forward"));
+        const action = create("span", "lesson-action", detailed ? "Открыть журнал" : "");
+        if (!detailed) {
+          button.title = "Открыть журнал";
+          action.append(create("span", "journal-link-label", button.title));
+        }
+        action.append(icon(detailed ? "forward" : "right"));
         button.append(action);
         button.addEventListener("click", () => openScheduleJournal(groupId, subjectId, group, date, subject));
       }
