@@ -481,8 +481,10 @@ body:has(#login-view:not([hidden])) .connection .dot { background: var(--red); }
   background: radial-gradient(ellipse 75% 420px at 50% 0, color-mix(in srgb, var(--week-wash) 55%, transparent), transparent);
 }
 .schedule-week {
-  min-width: 0; display: grid; align-content: start; gap: 12px;
+  min-width: 0; display: grid; align-content: start;
 }
+.schedule-week .week-title { margin-bottom: 12px; }
+.schedule-week .day-card + .day-card { margin-top: clamp(16px, 1.5vw, 20px); }
 .week-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin: 0; padding: 4px 2px; color: var(--ink); font-size: 18px; }
 .week-period { font-size: .875rem; font-weight: 500; color: var(--muted); letter-spacing: normal; }
 .schedule-week .day-card {
