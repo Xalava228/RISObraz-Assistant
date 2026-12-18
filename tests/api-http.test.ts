@@ -299,6 +299,11 @@ test("Подгруппы сохраняют состав по ID, огранич
     await page.locator("#today-content .lesson-card").first().click();
     await page.locator(".subgroup-filter").selectOption("1");
     await expect(page.locator(".student-fullname")).toHaveText(["Студент 1", "Студент 3"]);
+    await page.locator(".start-grade-list").click();
+    await page.getByLabel("Занятие для ввода по списку").selectOption("0");
+    await expect(page.locator(".grade-list .list-name")).toHaveText(["Студент 1", "Студент 3"]);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".grade-list")).toHaveCount(0);
     await page.locator(".quick-toggle").click();
     await page.locator(".edit-mark").first().click();
     await page.keyboard.press("ArrowDown");
@@ -524,7 +529,7 @@ test("Текущая пара подсвечена с минуты начала 
     await page.clock.install({time: new Date(2026, 11, 12, 9, 19, 10)});
     let reads = 0;
     const lessons = [{scheduleSubject: {id: 2, name: "Графика"}, studentGroup: {id: 1, name: "351"}}];
-    const events = [{startTime: "09:20:00", endTime: "10:30:00", lessons}, {startTime: "09:20", lessons}];
+    const events = [{ring: 5, duration: 2, startTime: "09:20:00", endTime: "10:30:00", lessons}, {startTime: "09:20", lessons}];
     await page.route("**/api/schedule/timetable?*", route => {
       reads++;
       return route.fulfill({json: {days: ["2026-12-12", "2026-12-13"].map(date => ({date, lessons: events}))}});
@@ -537,6 +542,8 @@ test("Текущая пара подсвечена с минуты начала 
     await expect(current).toHaveCount(0);
     await page.clock.fastForward(60000);
     await expect(current).toHaveCount(2);
+    await expect(current.locator(".lesson-number")).toHaveText(["3-я пара", "3-я пара"]);
+    await expect(current.locator(".lesson-time")).toHaveText(["09:20–10:30", "09:20–10:30"]);
     await expect(page.locator("#today-content .current-lesson")).toContainText("70 мин");
     await page.clock.fastForward(69 * 60000);
     await expect(page.locator("#schedule .current-lesson")).toContainText("1 мин");
@@ -544,6 +551,127 @@ test("Текущая пара подсвечена с минуты начала 
     await expect(current).toHaveCount(0);
     assert.equal(reads, 1);
   } finally { await browser.close(); }
+}));
+
+test("Ввод по списку с фамилии держит темп клавиатуры, НБ и порядок даже при медленном портале", {timeout: 30000}, () => withServer(true, async base => {
+  const browser = await chromium.launch({channel: "chromium"});
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const page = await browser.newPage({viewport: {width: 1366, height: 768}});
+    await page.clock.setFixedTime(new Date(2026, 11, 12, 12));
+    const subject = {id: 2, name: "Дизайн", editable: true, isAttendanceEditable: true};
+    const students = Array.from({length: 17}, (_, i) => ({
+      id: i + 1, name: "Учебный студент " + (i + 1), startDate: i === 4 ? "2027-01-01" : null,
+    }));
+    const markSets: Record<number, unknown> = {
+      3:{marks:{11:{value:"Three"}}}, 4:{absenceType:"SickLeave"},
+    };
+    const lesson = {id: 71, date:"2026-12-12", duration:2, tasks:[{id:11,topic:"Макет"}],markSets};
+    const journal = {students, lessons:[{...lesson,id:70,date:"2026-12-01",markSets:{}}, lesson]};
+    await page.route("**/api/schedule/timetable?*", route => route.fulfill({json: {
+      days:[{date:lesson.date,lessons:[{lessons:[{studentGroup:{id:1},scheduleSubject:subject}]}]}],
+    }}));
+    const writes: unknown[] = [];
+    await page.route("**/api/gradebook/groups/1/entries", route => route.fulfill({json: [
+      {id: 4, startDate: "2000-01-01", endDate: "2099-12-31", scheduleSubjects: [subject]},
+    ]}));
+    await page.route("**/api/gradebook/entries/4/subjects/2", route => route.fulfill({json:journal}));
+    await page.route("**/api/gradebook/grade?journal=1", async route => {
+      const body = route.request().postDataJSON();
+      writes.push([body.student, body.lesson, body.task, body.value, body.expected]);
+      if (writes.length === 1) await pending;
+      markSets[body.student] = body.kind === "attendance"
+        ? {absenceType:body.value} : {marks:{11:{value:body.value}}};
+      await route.fulfill({json:{verified:true,journal}});
+    });
+    await page.goto(base);
+    await page.locator("#today-content .lesson-card").first().click();
+    await page.locator(".student-fullname").nth(1).click();
+    const modal = page.locator(".grade-list");
+    const cursor = modal.locator('[aria-current="true"]');
+    await expect(cursor).toContainText("Учебный студент 2");
+    await page.keyboard.press("Control+5");
+    await cursor.dispatchEvent("keydown",{key:"4",repeat:true});
+    await page.keyboard.type("52");
+    await expect(cursor).toContainText("Учебный студент 7");
+    await page.keyboard.press("n");
+    await page.keyboard.press("Escape");
+    await expect(cursor).toContainText("Учебный студент 7");
+    await cursor.dispatchEvent("keydown",{key:"н",bubbles:true,cancelable:true});
+    await page.keyboard.press("1");
+    await page.keyboard.type("52223545");
+    await expect(cursor).toContainText("Учебный студент 16");
+    await page.keyboard.press("Escape");
+    await expect(modal).toBeVisible();
+    await expect(modal.locator(".list-heading button")).toBeDisabled();
+    await expect.poll(() => writes.length).toBe(1);
+    release();
+    await expect(modal.locator(".list-saved")).toHaveCount(11);
+    assert.deepEqual(writes, ["Five","Two","IsAbsentByNotValidReason","Five","Two","Two","Two","Three","Five","Four","Five"].map(
+      (value,i) => [i === 0 ? 2 : i+5, 71, i === 2 ? undefined : 11, value, null]));
+    await modal.getByRole("button",{name:"Закрыть"}).click();
+    await expect(page.locator(".gradebook-table tbody tr").nth(1).locator(".edit-mark").last()).toContainText("5");
+    await page.locator("button.lesson-date").last().click();
+    await expect(cursor).toContainText("Учебный студент 1");
+    await expect(modal.locator(".list-row .absence-unexcused")).toHaveText("НП");
+    await expect(modal.locator(".list-row").nth(1).locator(".grade-five")).toHaveText("5");
+    await page.keyboard.press("Escape");
+  } finally {release();await browser.close();}
+}));
+
+test("Ввод по списку на телефоне различает пары, задания и не повторяет неподтверждённую запись", {timeout: 30000}, () => withServer(true, async base => {
+  const browser = await chromium.launch({channel: "chromium"});
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const page = await browser.newPage({viewport:{width:320,height:568}});
+    await page.clock.setFixedTime(new Date(2026, 11, 12, 12));
+    const subject = {id: 2, name: "Дизайн", editable:true, isAttendanceEditable:true};
+    const students = Array.from({length: 9}, (_, i) => ({id: i+1, name:"Студент с длинной фамилией " + (i+1), startDate:null}));
+    const tasks = [{id:10,topic:"Векторная графика"},{id:11,topic:"Макет и размещение графических объектов в редакторе"}];
+    const journal = {students, lessons:[71,72].map(id=>({id,date:"2026-12-12",duration:2,tasks,markSets:{}}))};
+    await page.route("**/api/schedule/timetable?*", route => route.fulfill({json: {
+      days:[{date:"2026-12-12",lessons:[{lessons:[{studentGroup:{id:1},scheduleSubject:subject}]}]}],
+    }}));
+    const writes: unknown[] = [];
+    await page.route("**/api/gradebook/groups/1/entries", route => route.fulfill({json: [
+      {id:4,startDate:"2000-01-01",endDate:"2099-12-31",scheduleSubjects:[subject]},
+    ]}));
+    await page.route("**/api/gradebook/entries/4/subjects/2", route => route.fulfill({json:journal}));
+    await page.route("**/api/gradebook/grade?journal=1", async route => {
+      const body = route.request().postDataJSON();
+      writes.push([body.student,body.lesson,body.task,body.value]);
+      await pending;
+      await route.fulfill({json:{verified:false}});
+    });
+    await page.goto(base);
+    await page.locator("#today-content .lesson-card").first().click();
+    await page.locator(".student-fullname").first().click();
+    const modal = page.locator(".grade-list");
+    await expect(modal.locator(".list-row")).toHaveCount(0);
+    await expect(modal.getByLabel("Занятие для ввода по списку")).toHaveValue("");
+    await modal.getByLabel("Занятие для ввода по списку").selectOption("1");
+    await expect(modal.locator(".list-row")).toHaveCount(0);
+    await modal.getByLabel("Задание для ввода по списку").selectOption("11");
+    for (const [width,height] of [[320,568],[390,844],[768,1024],[1366,768],[320,568]]) {
+      await page.setViewportSize({width,height});
+      await expect(modal.locator(".list-pad")).toBeInViewport({ratio:1});
+      assert.ok(await modal.evaluate(d => d.scrollWidth<=d.clientWidth+1 && d.scrollHeight<=d.clientHeight+1));
+    }
+    await modal.getByRole("button",{name:"Пропустить"}).click();
+    await modal.getByRole("button",{name:"4",exact:true}).click();
+    await modal.getByRole("button",{name:"НБ",exact:true}).click();
+    await modal.getByRole("button",{name:/Болел/}).click();
+    await modal.getByRole("button",{name:"5",exact:true}).click();
+    release();
+    await expect(modal.locator(".list-result")).toContainText("Ввод остановлен");
+    await expect(modal.locator(".list-unsaved small")).toHaveText(["Проверить","Не отправлено","Не отправлено"]);
+    await page.keyboard.press("2");
+    await modal.getByRole("button",{name:"Перечитать журнал"}).click();
+    await expect(modal).toHaveCount(0);
+    assert.deepEqual(writes,[[2,72,11,"Four"]]);
+  } finally {release();await browser.close();}
 }));
 
 test("Быстрый ввод ждёт сверку, пропускает занятые ячейки и переходит на следующую страницу", {timeout: 25000}, () => withServer(true, async base => {

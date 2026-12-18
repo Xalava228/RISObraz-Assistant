@@ -34,6 +34,19 @@ export function scheduleDayDate(entry) {
   return String(entry?.date || entry?.day || "").slice(0, 10);
 }
 
+// The portal numbers academic hours, including gaps before a teacher's first class.
+export function pairLabel(event) {
+  const range = /^(\d+)(?:\s*[-–—]\s*(\d+))?$/.exec(String(event?.ring ?? "").trim());
+  if (!range) return "";
+  const first = Number(range[1]);
+  const length = Number(event.duration ?? 1);
+  const last = range[2] ? Number(range[2]) : first + length - 1;
+  if (!Number.isSafeInteger(first) || first < 1 || !Number.isSafeInteger(last) || last < first) return "";
+  const start = Math.ceil(first / 2);
+  const end = Math.ceil(last / 2);
+  return start === end ? start + "-я пара" : "Пары " + start + "–" + end;
+}
+
 export function firstTeachingDay(data, from, to) {
   const days = (scheduleDays(data) ?? []).filter(entry => {
     const date = scheduleDayDate(entry);

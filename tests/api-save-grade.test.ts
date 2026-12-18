@@ -54,6 +54,46 @@ test("Пустая пара создаётся один раз; ответ пр�
   await assert.rejects(issueTopic(client,b),{status:409});
   assert.equal(calls,1);
 });
+test("Сервер не выдаёт практику общей группе или лекцию подгруппе", async () => {
+  for (const [subject, name] of [["Дизайн", "ПР №2"], ["Дизайн/1 подгр.", "Лекция"]]) {
+    const client = {
+      getGroupEntries: async () => [{id:1, scheduleSubjects:[{id:2, editable:true, name:subject}]}],
+      getSubjectJournal: async () => ({lessons:[{id:4,date:"2026-11-12",duration:2}],workingProgram:{
+        isApproved:true, topics:[{lessons:[{id:30, name, duration:2}]}]}}),
+      updateLesson: async () => assert.fail("Нельзя менять чужой тип занятия"),
+    };
+    const payload = {group:3,entry:1,subject:2,activity:30,hours:2,lesson:4,name,date:"2026-11-12",
+      deadline:"2026-11-12",expected:{},issued:0};
+    await assert.rejects(issueTopic(client,payload), /Вид работы/);
+  }
+});
+test("Подгруппа только в расписании проверяется на дату выдачи, смешанные пары не записываются", async () => {
+  const date = "2026-11-12";
+  const body = {group:3,entry:1,subject:2,activity:30,hours:2,lesson:4,name:"ЛПР №5",date,
+    deadline:date,expected:{},issued:0,scheduleBranch:{teacher:9,number:2}};
+  let numbers = [2,1], writes = 0;
+  const lesson = {id:4,date,duration:2,plannedLessons:{}};
+  const client = {
+    getGroupEntries: async () => [{id:1,scheduleSubjects:[{id:2,editable:true,name:"Дизайн"}]}],
+    getSubjectJournal: async () => structuredClone({lessons:[lesson],workingProgram:{
+      isApproved:true, topics:[{lessons:[{id:30,name:body.name,duration:2}]}]}}),
+    getTeacherTimetable: async (teacher:number,start:string,end:string) => {
+      assert.deepEqual([teacher,start,end],[9,date,date]);
+      return {days:[{date, lessons:[{lessons:numbers.map(n => ({
+        studentGroup:{id:3},scheduleSubject:{id:2},subgroup:{name:String(n)},
+      }))}]}]};
+    },
+    updateLesson: async (_entry:number,_subject:number,data:{plannedLessons:object}) => {
+      writes++;
+      lesson.plannedLessons = data.plannedLessons;
+    },
+  };
+  await assert.rejects(issueTopic(client,body), /подгруппа не подтверждена/);
+  assert.equal(writes,0);
+  numbers = [2];
+  assert.deepEqual(await issueTopic(client,body),{verified:true,lessonId:4});
+  assert.equal(writes,1);
+});
 test("Конфликт, отсутствие права и смена задания останавливают запись", async () => {
   const f = fixture();
   f.permission.editable = false;

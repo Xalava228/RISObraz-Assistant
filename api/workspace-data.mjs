@@ -26,7 +26,10 @@ function person(row, keys) {
 }
 const labels = ["name", "title", "groupName", "displayName", "code"];
 const group = row => fields(row, ["id", "studentGroupId", "yearNumber", ...labels]);
-const subject = row => fields(row, ["id", "scheduleSubjectId", "editable", "isAttendanceEditable", "plannedHours", ...labels]);
+const subject = row => ({
+  ...fields(row, ["id", "scheduleSubjectId", "editable", "isAttendanceEditable", "plannedHours", "subgroupNumber", ...labels]),
+  ...(row?.subgroup ? {subgroup: fields(row.subgroup, ["name"])} : {}),
+});
 
 export const groupsView = raw => list(raw, ["studentGroups", "groups"]).map(group);
 export const teachersView = raw => list(raw, ["teachers"]).map(row => person(row, ["id", "teacherId"]));
@@ -56,7 +59,7 @@ export function timetableView(raw) {
   return {days: days.map(day => ({
     ...fields(day, ["date", "day"]),
     lessons: (day.lessons ?? []).filter(Boolean).map(event => ({
-      ...fields(event, ["startTime", "endTime", "ring"]),
+      ...fields(event, ["startTime", "endTime", "ring", "duration"]),
       lessons: (event.lessons ?? []).filter(Boolean).map(scheduleLesson),
     })),
   }))};
@@ -109,7 +112,7 @@ export function journalView(raw, rosterOnly = false) {
       topics: (program.topics ?? []).map(topic => ({
         ...fields(topic, ["sectionIndex", "index", "code", "number", "topicNumber", "name", "title", "content", "hours", "duration"]),
         lessons: (topic.lessons ?? []).map(work =>
-          fields(work, ["id", "name", "topic", "title", "description", "content", "duration"])),
+          fields(work, ["id", "name", "topic", "title", "description", "content", "duration", "type"])),
       })),
     },
   };

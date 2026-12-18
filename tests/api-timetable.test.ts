@@ -1,7 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createTimetable, firstTeachingDay } from "../api/public/timetable.js";
+import { createTimetable, firstTeachingDay, pairLabel } from "../api/public/timetable.js";
 import { academicWeek, datesBetween, semester, weekRange } from "../api/public/calendar.js";
+
+test("Номер пары определяется часами в сетке звонков, включая окна и объединённые пары", () => {
+  assert.equal(pairLabel({ring: 1, duration: 2}), "1-я пара");
+  assert.equal(pairLabel({ring: 3, duration: 2, startTime: "08:40"}), "2-я пара");
+  assert.equal(pairLabel({ring: "5 – 6"}), "3-я пара");
+  assert.equal(pairLabel({ring: "7", duration: 2}), "4-я пара");
+  assert.equal(pairLabel({ring: 3, duration: 4}), "Пары 2–3");
+  for (const ring of [undefined, 0, "4–2", "??"]) assert.equal(pairLabel({ring}), "");
+});
 
 test("На стыке года календарь показывает две полные недели с понедельника", () => {
   const {from,to} = weekRange(new Date(2027,0,1));

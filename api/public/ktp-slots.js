@@ -1,3 +1,5 @@
+import { displayName, normalizeName } from "./ui.js";
+
 const id = x => Number.isSafeInteger(x) && x > 0;
 export const day = l => String(l?.date || "").slice(0,10);
 export function lessonKey(l) {
@@ -36,6 +38,47 @@ export function topicCode(topic, index) {
     topic.code || topic.number || topic.topicNumber || String(index + 1);
 }
 
+// A local roster filter changes the students on screen, never the kind of journal.
+export function courseInfo(subject) {
+  const name = normalizeName(displayName(subject, ""));
+  const suffix = name.match(/\s*(?:\/|\(|,|\s)\s*(?:(\d+)(?:-?я)?\s*подгр(?:уппа)?\.?|подгр(?:уппа)?\.?\s*№?\s*(\d+))\s*\)?$/u);
+  const branch = normalizeName(subject.subgroup?.name ?? subject.subgroupNumber);
+  const explicit = /^(?:подгр(?:уппа)?\.?\s*)?№?\s*(\d+)(?:-?я)?(?:\s*подгр(?:уппа)?\.?)?$/.exec(branch);
+  return {
+    id: Number(subject.id ?? subject.scheduleSubjectId),
+    name: suffix ? name.slice(0, suffix.index).trim() : name,
+    number: Number(suffix?.[1] || suffix?.[2] || explicit?.[1]) || null,
+  };
+}
+
+export function scheduledSubgroup(lesson) {
+  const subject = lesson.scheduleSubject || lesson.subject || {};
+  return courseInfo(subject).number || courseInfo(lesson).number;
+}
+
+const practiceTypes = new Set(["practice", "practical", "practicalwork", "practicaltraining",
+  "laboratory", "laboratorywork", "laboratorypracticalwork"]);
+// Cyrillic letters are not word characters for JavaScript's \b. In particular
+// "ПР №3" and "Л.П.Р.5" are labels, while "проект" and "применение" are not.
+const practical = /(?:^|[^\p{L}])(?:л[. /-]*п[. /-]*[рз]|[лп][. /-]*[рз]|практ\.|лаб\.|практика|практикум|(?:лабораторно[- ]?)?(?:практическ|лабораторн)(?:ая|ое|ые|ых)\s+(?:работ|заняти)\p{L}*)(?!\p{L})/iu;
+export function isPractical(work, topic) {
+  const type = normalizeName(work.type).replace(/[\s_-]/g, "");
+  const text = [work.name, work.title, work.topic, work.content, work.description].filter(Boolean).join(" ");
+  if (practiceTypes.has(type) || practical.test(work.type) || practical.test(text)) return true;
+  if (type === "lecture" || /^(лекция|теория)(?!\p{L})/iu.test(text)) return false;
+  return practical.test(topic?.name || topic?.title || topic?.content || "");
+}
+
+export function topicsForCourse(topics, subgroup) {
+  if (!Array.isArray(topics)) return [];
+  return topics.flatMap((topic, index) => {
+    const works = Array.isArray(topic.lessons) ? topic.lessons : [];
+    const lessons = works.filter(work => isPractical(work, topic) === subgroup);
+    if (works.length ? !lessons.length : isPractical({}, topic) !== subgroup) return [];
+    // Keep the original fallback number even when earlier topics were filtered out.
+    return [{...topic, code: topicCode(topic, index), lessons}];
+  });
+}
 
 export function remainingWorks(topics, issued) {
   return topics.flatMap((topic, index) => {
@@ -47,7 +90,7 @@ export function remainingWorks(topics, issued) {
       const used = issued.get(key) || 0;
       const remaining = Number(activity.duration) - used;
       if (!id(Number(activity.id)) || !Number.isFinite(remaining) || remaining <= 0) return [];
-      const name = activity.name || activity.topic || activity.title || "Работа без названия";
+      const name = activity.name || activity.topic || activity.content || activity.description || activity.title || "Работа без названия";
       return [{activity, name, key, heading, code, remaining, used}];
     });
   });

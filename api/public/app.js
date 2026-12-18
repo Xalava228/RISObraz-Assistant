@@ -1,4 +1,5 @@
 import { createSchedule } from "./schedule.js";
+import { openGradeList } from "./grade-list.js";
 import { absenceClass, absenceLabel, attendanceOptions, isAttendanceKey, pickAttendance, plainKey } from "./attendance.js";
 import { create, displayName, icon, normalizeName, unwrapArray } from "./ui.js";
 import { formatWeekCaption, toIsoDate, weekRange } from "./calendar.js";
@@ -6,7 +7,7 @@ import { teachingGroups } from "./timetable.js";
 import { activate, api, logout } from "./session.js";
 import { rosterPrefix, setupSettings, termPrefix } from "./local-data.js";
 import { subgroupControls } from "./subgroups.js";
-import {availableSlots, suggestSlot, day, lessonKey, remainingWorks, topicCode} from "./ktp-slots.js";
+import {availableSlots, suggestSlot, day, lessonKey, remainingWorks, topicCode, courseInfo, topicsForCourse} from "./ktp-slots.js";
 const loginView = document.querySelector("#login-view");
 const workspace = document.querySelector("#workspace");
 const loginForm = document.querySelector("#login-form");
@@ -224,15 +225,21 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
     const journalTools = create("div", "journal-tools");
     journalTools.append(create("p", "read-only-note", directTip(editable, attendance)));
     content.append(journalTools);
-    const model = data?.gradebook || data?.data?.gradebook || data?.data || data;
-    if (!Array.isArray(model?.students) || !Array.isArray(model?.lessons)) {
+    const journal = data?.gradebook || data?.data?.gradebook || data?.data || data;
+    if (!Array.isArray(journal?.students) || !Array.isArray(journal?.lessons)) {
       throw new Error("Формат журнала изменился. Для проверки откройте журнал на портале.");
     }
+    const subgroup = Boolean(courseInfo(subject).number || subject._scheduleBranch);
+    const program = journal.workingProgram;
+    const model = {...journal, workingProgram: program && {
+      ...program, subgroup, topics: topicsForCourse(program.topics, subgroup),
+    }};
     const recorded = recordedLessons(model);
     content.prepend(journalHoursSummary(recorded, subject), lessonStatistics(recorded, statisticsOptions));
     const ids = editable && model?.workingProgram?.isApproved === true &&
       [groupId, Number(entryId), Number(subjectId)].every((value) => Number.isSafeInteger(value) && value > 0)
-      ? {group: groupId, entry: Number(entryId), subject: Number(subjectId)}
+      ? {group: groupId, entry: Number(entryId), subject: Number(subjectId),
+        ...(subject._scheduleBranch && {scheduleBranch: subject._scheduleBranch})}
       : null;
     const address = {group: groupId, entry: Number(entryId), subject: Number(subjectId)};
     const context = {
@@ -250,7 +257,7 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
       refresh: () => {
         if (!context.current()) return;
         if (content.querySelector(".quick-error")) refreshJournal.click();
-        else void context.refresh(null, model);
+        else void context.refresh(null, journal);
       },
     });
     if (version !== journalVersion) return;
@@ -306,7 +313,7 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
 
 }
 
-async function openScheduleJournal(groupId, subjectId, group, lessonDate, subject) {
+async function openScheduleJournal(groupId, subjectId, group, lessonDate, subject, source) {
   const version = ++journalVersion;
   resetJournalControls();
   const groupInfo = {...(group || {}), id: groupId};
@@ -333,6 +340,10 @@ async function openScheduleJournal(groupId, subjectId, group, lessonDate, subjec
       throw new Error(candidates.length ? "Для этой пары найдено несколько подходящих периодов. Выберите период в списке журнала группы." : "Для этой пары не найден предмет в журнале группы.");
     }
     const selected = candidates[0];
+    const branch = courseInfo(selected).number;
+    if (source?.number && branch && source.number !== branch)
+      throw new Error("Подгруппы в расписании и журнале различаются. Откройте предмет через каталог.");
+    if (source?.number && !branch) selected._scheduleBranch = source;
     await openSubject(selected._entryId, selected, groupInfo,false,dateKey);
   } catch (error) {
     if (version !== journalVersion) return;
@@ -424,7 +435,7 @@ async function verifiedMark(payload) {
 function directTip(editable, attendance) {
   if (!editable && !attendance) return "Предмет открыт для просмотра.";
   const keys = [editable && "2–5 — оценка", attendance && "Н или N — посещаемость"].filter(Boolean);
-  return "Наведите на ячейку. " + keys.join(", ") + ". Клик откроет редактор.";
+  return "Нажмите на фамилию или дату для ввода по списку. " + keys.join(", ") + ". Клик по ячейке откроет редактор.";
 }
 function editableField(element) {
   return element.isContentEditable || element.matches("input, textarea, select, [role=textbox]");
@@ -444,6 +455,16 @@ function directTask(student, lesson) {
   return value == null || value === "" || /^[2-5]$/.test(markLabel(value)) ? task : null;
 }
 
+const grades = new Map([["5", "Five"], ["4", "Four"], ["3", "Three"], ["2", "Two"]]);
+
+function markPayload(address, student, lesson, task, value, kind) {
+  return {
+    ...address, kind, lesson: lesson.id, date: day(lesson), student: student.id, value,
+    ...(kind === "attendance" ? {reason: ""} : {task: task.id, title: taskTitle(task)}),
+    expected: lesson.markSets?.[student.id] ?? null,
+  };
+}
+
 function quickEntry({tools, wrapper, table, students, lessons, labels, locate, context}) {
   const toggle = create("button", "secondary-button quick-toggle");
   const caption = create("span", "", "Быстрый ввод");
@@ -460,7 +481,6 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
   const chooser = create("select");
   chooser.setAttribute("aria-label", "Задание для быстрого ввода");
   const pad = create("div", "quick-pad");
-  const grades = new Map([["5", "Five"], ["4", "Four"], ["3", "Three"], ["2", "Two"]]);
   for (const [digit, value] of grades) {
     const key = create("button", gradeClass(value), digit);
     key.setAttribute("aria-label", "Поставить " + digit);
@@ -673,11 +693,7 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
     }
     journalPanel.inert = true;
     try {
-      const journal = await verifiedMark({
-        ...context.address, kind, lesson: lesson.id, date: day(lesson),
-        student: student.id, value, ...(attendance ? {reason: ""} : {task: task.id, title: taskTitle(task)}),
-        expected: lesson.markSets?.[student.id] ?? null,
-      });
+      const journal = await verifiedMark(markPayload(context.address, student, lesson, task, value, kind));
       if (!context.current()) return;
       journalPanel.inert = false;
       await context.refresh(null, journal, {
@@ -746,6 +762,26 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
 
   return {
     clear, highlight, resume, bind, directKey, directGrade, directAttendance, forgetPointer,
+    list(student, lesson) {
+      if (busy || toggle.disabled || !context.current()) return;
+      enable(false);
+      openGradeList({
+        students, lessons, labels, student, lesson, context, grades, taskTitle, gradeClass,
+        available: canEditCell,
+        cell(person, column, task) {
+          const set = column.markSets?.[person.id];
+          const value = set?.marks?.[task?.id]?.value;
+          return {
+            grade: context.editable && task && ungradedTasks(person, column).includes(task),
+            attendance: context.attendance && emptyForAttendance(person, column),
+            text: set?.absenceType ? absenceLabel(set.absenceType) : markLabel(value),
+            style: set?.absenceType ? absenceClass(set.absenceType) : value ? gradeClass(value) : "",
+          };
+        },
+        save: (person, column, task, value, kind) =>
+          verifiedMark(markPayload(context.address, person, column, task, value, kind)),
+      });
+    },
     pick(student, lesson) {
       if (bar.hidden) { clear(); return false; }
       const tasks = context.editable ? ungradedTasks(student, lesson) : [];
@@ -1141,7 +1177,7 @@ function renderGradebookTable(model, edit, context, position, savedId) {
         wrapper.dataset.student = student.id ?? "";
         wrapper.dataset.lesson = lessonKey(lesson);
         if (!quick?.pick(student, lesson)) edit(student, lesson);
-      }), quick?.bind);
+      }), quick);
     if (savedId) {
       const issued = Array.from(table.querySelectorAll(".lesson-column")).find(th => th.dataset.lessonId === String(savedId));
       issued?.classList.add("issued-column");
@@ -1166,18 +1202,32 @@ function renderGradebookTable(model, edit, context, position, savedId) {
   return {wrapper, layout, quick};
 }
 
-function fillGradebook(table, students, lessons, labels, availableKeys, context, edit, bind) {
+function fillGradebook(table, students, lessons, labels, availableKeys, context, edit, quick) {
   const head = document.createElement("thead");
   const headerRow = document.createElement("tr");
   const studentHeader = create("th", "student-column", "Студент");
   studentHeader.scope = "col";
+  if (quick && context.model.lessons.some(l => l.id && (context.attendance || l.tasks?.length))) {
+    const start = create("button", "start-grade-list", "По списку");
+    start.setAttribute("aria-haspopup", "dialog");
+    start.title = "Начать с первой свободной строки";
+    start.onclick = () => quick.list(null, null);
+    studentHeader.append(start);
+  }
   headerRow.append(studentHeader);
   const today = toIsoDate(new Date());
   for (const [index, lesson] of lessons.entries()) {
     const cell = document.createElement("th");
     cell.scope = "col";
     cell.className = "lesson-column";
-    cell.append(create("span", "lesson-date", labels[index]));
+    const canList = quick && lesson.id && (context.attendance || lesson.tasks?.length);
+    const dateButton = create(canList ? "button" : "span", "lesson-date", labels[index]);
+    if (canList) {
+      dateButton.setAttribute("aria-haspopup", "dialog");
+      dateButton.setAttribute("aria-label", "Ввод по списку за " + labels[index]);
+      dateButton.onclick = () => quick.list(null, lesson);
+    }
+    cell.append(dateButton);
     if (context.pairDate && day(lesson) === context.pairDate) cell.classList.add("pair-column");
 
     const taskNames = Array.isArray(lesson.tasks) ? lesson.tasks.map((task) => task.topic || task.name || task.title).filter(Boolean) : [];
@@ -1212,7 +1262,14 @@ function fillGradebook(table, students, lessons, labels, availableKeys, context,
     nameCell.scope = "row";
     const number = student.number ? create("span", "student-number", String(student.number)) : null;
     const name = create("span", "student-fullname", displayName(student, "Студент"));
-    const nameLine = create("span", "student-name");
+    const byName = quick && !student.outsideJournal && student.id;
+    const nameLine = create(byName ? "button" : "span", "student-name");
+    if (byName) {
+      nameLine.title = "Начать ввод по списку с этого студента";
+      nameLine.setAttribute("aria-haspopup", "dialog");
+      nameLine.setAttribute("aria-label", "Ввод по списку — " + displayName(student));
+      nameLine.onclick = () => quick.list(student, null);
+    }
     if (number) nameLine.append(number);
     nameLine.append(name);
     nameCell.append(nameLine);
@@ -1240,7 +1297,7 @@ function fillGradebook(table, students, lessons, labels, availableKeys, context,
         const values = Array.from(cell.querySelectorAll(".mark-badge"), badge => badge.textContent);
         button.setAttribute("aria-description", values.join(", ") || "Нет отметок");
         button.append(...Array.from(cell.childNodes), icon("edit"));
-        bind?.(button, student, lesson);
+        quick?.bind(button, student, lesson);
         button.onclick = () => edit(student, lesson);
         cell.append(button);
       }
@@ -1315,7 +1372,7 @@ function planDialog(key, name, slots, changed) {
 function renderKtp(model, ids, refresh, context) {
   const program = model?.workingProgram;
   const topics = Array.isArray(program?.topics) ? program.topics : [];
-  if (!topics.length) return null;
+  if (!program) return null;
   const section = create("details", "ktp-read-panel");
   const planViews = [];
   section.addEventListener("plans-changed", () => {
@@ -1328,11 +1385,22 @@ function renderKtp(model, ids, refresh, context) {
   const title = create("span", "ktp-heading-title", "Темы КТП");
   title.append(icon("down", "disclosure"));
   summary.append(title);
-  if (allActivities.length) {
-    summary.append(create("span", "ktp-heading-meta",
-      `${topics.length} тем · ${allActivities.length} работ · ${formatHours(totalHours)} ч в плане`));
+  const scope = program.subgroup ? "Практические работы" : "Общие занятия";
+  const plurals = new Intl.PluralRules("ru");
+  function count(n, one, few, many) {
+    const form = plurals.select(n);
+    return n + " " + (form === "one" ? one : form === "few" ? few : many);
   }
+  summary.append(create("span", "ktp-heading-meta",
+    [scope, count(topics.length, "тема", "темы", "тем"), count(allActivities.length, "работа", "работы", "работ"),
+      formatHours(totalHours) + " ч в плане"].join(" · ")));
   section.append(summary);
+  if (!topics.length) {
+    section.append(create("p", "empty", program.subgroup
+      ? "В КТП нет практических или лабораторных работ для подгруппы."
+      : "В КТП нет тем для общих занятий."));
+    return section;
+  }
   const issued = issuedHours(model);
   const dates = new Map();
   for (const lesson of model.lessons || []) {
@@ -1666,6 +1734,8 @@ function issueLessonDialog(model, ids, refresh, pairDate = "", preferredWork = n
       why = "В журнале нет свободных пар для выдачи. Проверьте расписание и уже выданные часы.";
     else if (!slot)
       why = "Выберите дату занятия.";
+    else if (!topics.length)
+      why = model.workingProgram?.subgroup ? "В КТП нет практических работ для подгруппы." : "В КТП нет общих тем.";
     else if (!works.length)
       why = "На выбранную дату нет подходящих работ: все работы уже выданы или стоят на этой паре.";
     else if (!item)
@@ -1767,7 +1837,7 @@ function issueLessonDialog(model, ids, refresh, pairDate = "", preferredWork = n
     create("h2", "", "Выдать тему КТП"),
     create("p", "dialog-subtitle", document.querySelector("#journal-title").textContent),
     field("Дата занятия", dates),
-    create("span", "dialog-field-caption", "Работа по КТП"), work, fields
+    create("span", "dialog-field-caption", model.workingProgram?.subgroup ? "КТП · Практические работы" : "КТП · Общие занятия"), work, fields
   );
   footer.append(status, actions);
   dialog.append(body, footer, picker);

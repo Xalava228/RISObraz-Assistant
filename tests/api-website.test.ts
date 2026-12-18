@@ -32,14 +32,15 @@ test("Сайт без расширения открывает журнал се�
       "gradebook/entries/7/subjects/44": {
         duration:26, students: [{id: 2, lastName: "Тестова", firstName: "Анна",startDate:"2026-09-01",averageScore:4.25}],
         lessons: [
-          ...[1,2].map((id) => ({id, duration:2, date: iso(monday), plannedLessons: {"9": 1, "10": 0.5},
+          ...[1,2].map((id) => ({id, duration:2, date: iso(monday), plannedLessons: {"9": 1, "10": 0.5, "11": 0.5},
             tasks:[{id:15,topic:"не предусмотрено"}],markSets: {"2": {marks: {"15": id === 1 ? stored : {value:"Five"}}}}})),
           {id: 3, duration: 2, date: "2026-12-08", topic: "Макет"},
           {id: 4, duration: 2, date: "2026-12-31"},
           {id: 0, duration: 2, date: "2026-12-09"},
         ],
         workingProgram: {isApproved:true, topics: [{sectionIndex:1,index:10,name:"Графика", lessons: [
-          {id: 9, name:"Лекция", duration:2}, {id:10, name:"Практика", duration:2}
+          {id: 9, name:"Лекция", duration:2}, {id:10, name:"Практика", duration:2},
+          {id: 11, name:"Обсуждение", duration:2}
         ]}]}
       }
     };
@@ -141,7 +142,9 @@ test("Сайт без расширения открывает журнал се�
     await expect(page.locator(".ktp-activity-meta.issued")).toHaveText("Выдано · 2 из 2 ч");
     await expect(page.locator(".ktp-code")).toHaveText("Тема 1.10");
     await expect(page.locator(".issued-row .ktp-dates")).toHaveText("07.12.2026");
+    await expect(page.locator(".ktp-activity-name")).toHaveText(["Лекция", "Обсуждение"]);
     await expect(page.locator(".ktp-activity-meta.partial")).toHaveText("Частично выдано · 1 из 2 ч");
+    await expect(page.locator(".ktp-heading-meta")).toContainText("Общие занятия");
     await page.getByText("Темы КТП", {exact:true}).click();
     await expect(page.locator(".ktp-list")).toBeHidden();
     await page.locator('a[href="#schedule"]').click();

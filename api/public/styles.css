@@ -734,6 +734,10 @@ details[open] > summary .disclosure { transform:rotate(180deg); }
   #refresh-journal .ui-icon { display: none; }
 }
 .lesson-clock { display: grid; align-content: center; gap: 4px; min-width: 0; }
+.lesson-number { color: var(--ink); font-size: .9375rem; font-weight: 680; line-height: 1.25; }
+@media (max-width: 520px) {
+  .schedule-week .lesson-clock { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+}
 .lesson-live { text-wrap: balance; color: var(--green); font-size: .8125rem; font-weight: 650; line-height: 1.35; }
 #today-content .lesson-card.current-lesson, .schedule-week .lesson-card.current-lesson { background: var(--issued-bg); transition: none; }
 #today-content .lesson-card.current-lesson::after { background: var(--green); border-color: var(--green); }
@@ -797,6 +801,68 @@ details[open] > summary .disclosure { transform:rotate(180deg); }
 .quick-error { background: var(--red-bg); }
 .quick-error :is(span, strong) { color: var(--red); }
 .grade-shortcut { color: var(--accent); font-size: .9rem; }
+.gradebook-table :is(button.student-name, button.lesson-date) {
+  border: 0; width: 100%; padding: 0; background: transparent; text-align: inherit; color: var(--accent);
+}
+.gradebook-table button.student-name { min-height: var(--touch); }
+.start-grade-list {
+  display: block; min-height: 28px; padding: 0; border: 0; background: transparent;
+  color: var(--accent); font-size: .8125rem; font-weight: 650;
+}
+.start-grade-list:hover { text-decoration: underline; text-underline-offset: 3px; }
+.gradebook-table button.lesson-date { min-height: 28px; text-align: center; }
+.gradebook-table button.student-name .student-fullname { color: var(--ink); }
+.gradebook-table :is(button.student-name, button.lesson-date):is(:hover, :focus-visible) {
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.grade-list[open] {
+  width: min(620px, calc(100% - 20px)); max-height: min(90dvh, 780px); display: grid;
+  grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(94px, 1fr) auto auto;
+  gap: 12px; padding: clamp(12px, 3vw, 22px); scroll-padding: 0;
+}
+.list-heading, .list-pad, .list-reasons, .list-fields { display: flex; align-items: center; gap: 8px; }
+.list-heading { justify-content: space-between; }
+.list-heading h2 { font-size: 1.2rem; margin: 0; }
+.list-heading button { margin: 0; flex-shrink: 0; max-width: 52%; }
+.list-fields select { text-overflow: ellipsis; }
+.list-fields select:disabled { opacity: 1; background: var(--stripe); }
+.list-locked { font-size: .925rem; color: var(--muted); max-height: 4.5em; overflow-y: auto; }
+.list-hint strong { color: var(--ink); margin-right: 10px; }
+.list-hint span { display: inline-block; }
+.list-hint, .list-result, .list-row small, .list-number { font-size: .875rem; color: var(--muted); line-height: 1.35; }
+.list-result { min-height: 1.35em; }
+.list-students { overscroll-behavior: contain; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.list-row {
+  display: grid; align-items: center; grid-template-columns: 2ch minmax(0, 1fr) auto 34px; gap: 10px;
+  min-height: 50px; width: 100%; padding: 7px 12px; text-align: left; font-weight: 550; font-size: .975rem;
+  color: var(--ink); border: 0; background: transparent; overflow-wrap: anywhere;
+}
+.list-row + .list-row { border-top: 1px solid var(--line); }
+.list-row:disabled { color: var(--muted); opacity: 1; cursor: default; }
+.list-row:not(:disabled):hover { background: var(--stripe); }
+.list-row[aria-current], .list-row[aria-current]:hover { background: var(--selected); box-shadow: inset 3px 0 var(--accent); }
+.list-row:focus-visible { outline-offset: -2px; }
+.list-row.list-saved small, .list-result.confirmed { color: var(--green); }
+.list-row.list-unsaved small, .list-result.error { color: var(--red); }
+.list-row.list-unsaved .mark-badge { background: var(--raised); color: var(--muted); }
+.list-pad button, .list-reasons button {
+  min-width: var(--touch); min-height: var(--touch); border: 0; border-radius: 8px; padding: 4px;
+  flex: 1; font-size: 1.1rem; font-weight: 700;
+}
+.list-pad .quiet-button, .list-reasons .quiet-button { font-size: .875rem; padding-inline: 8px; flex: 0 0 auto; }
+.list-reasons kbd { font: inherit; font-size: .875rem; margin-right: 7px; }
+.grade-list :is(.list-pad, .list-reasons) button:not(:disabled):hover { outline: 2px solid currentColor; }
+@media (max-width: 520px) {
+  .grade-list[open] { max-height: calc(100dvh - 24px - env(safe-area-inset-bottom)); gap: 8px; }
+  .list-fields { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .list-row { gap: 2px 6px; padding: 7px; font-size: .9rem; }
+  .list-row .mark-badge { grid-area: 1 / 4 / 3; }
+  .list-row .list-name { grid-column: 2/4; }
+  .list-row small { grid-column: 2/4; font-weight: 450; font-size: .8rem; }
+  .list-row small:empty { display: none; }
+  .list-pad, .list-reasons { flex-wrap: wrap; gap: 6px; }
+  .list-pad:has(.grade-five:not([hidden])) .quiet-button, .list-reasons .quiet-button { flex-basis: 100%; }
+}
 .attendance-picker { width: min(440px, calc(100% - 24px)); }
 .attendance-picker h2:focus { outline: none; }
 .attendance-choice {

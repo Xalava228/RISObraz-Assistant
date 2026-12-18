@@ -1,20 +1,11 @@
 import { api } from "./session.js";
 import { create, displayName, normalizeName } from "./ui.js";
 import { rosterPrefix } from "./local-data.js";
+import { courseInfo } from "./ktp-slots.js";
 
 const validId = id => /^[1-9]\d*$/.test(String(id));
 const validNumber = n => Number.isSafeInteger(n) && n > 0;
 const byName = (a, b) => displayName(a).localeCompare(displayName(b), "ru", {numeric: true});
-
-function courseInfo(subject) {
-  const name = normalizeName(displayName(subject, ""));
-  const suffix = name.match(/\s*(?:\/|\()\s*(\d+)\s*подгр(?:уппа)?\.?\s*\)?$/);
-  return {
-    id: Number(subject.id ?? subject.scheduleSubjectId),
-    name: suffix ? name.slice(0, suffix.index).trim() : name,
-    number: Number(suffix?.[1]) || null,
-  };
-}
 
 function rosterSource(profileId, address, subject, students, state, current) {
   const term = subject._term || {};

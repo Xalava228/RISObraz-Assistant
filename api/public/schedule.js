@@ -2,7 +2,8 @@ import { api } from "./session.js";
 import { create, displayName, icon, normalizeName, unwrapArray } from "./ui.js";
 import { academicWeek, datesBetween, formatWeekCaption, semester, shiftDay, springYear, toIsoDate, weekRange } from "./calendar.js";
 import { saveSpringStart, springStart } from "./local-data.js";
-import { createTimetable, firstTeachingDay, scheduleDayDate, scheduleDays } from "./timetable.js";
+import { scheduledSubgroup } from "./ktp-slots.js";
+import { createTimetable, firstTeachingDay, pairLabel, scheduleDayDate, scheduleDays } from "./timetable.js";
 
 function roomName(room) {
   if (!room) return "";
@@ -145,7 +146,9 @@ export function createSchedule(workspace, openScheduleJournal, onFilterChange) {
       button.disabled = !(groupId && subjectId);
       const times = [event.startTime, event.endTime].filter(Boolean).map((value) => String(value).replace(/^(\d):/, "0$1:").slice(0, 5)).join("–");
       const clock = create("span", "lesson-clock");
-      clock.append(create("span", "lesson-time", times || (event.ring ? "Пара " + event.ring : "Занятие")));
+      const number = pairLabel(event);
+      if (number) clock.append(create("span", "lesson-number", number));
+      if (times || !number) clock.append(create("span", "lesson-time", times || "Занятие"));
       button.append(clock);
       const start = clockMinute(event.startTime);
       const end = clockMinute(event.endTime);
@@ -181,7 +184,8 @@ export function createSchedule(workspace, openScheduleJournal, onFilterChange) {
         }
         action.append(icon(detailed ? "forward" : "right"));
         button.append(action);
-        button.addEventListener("click", () => openScheduleJournal(groupId, subjectId, group, date, subject));
+        const source = {teacher: Number(appliedTeacher), number: scheduledSubgroup(lesson)};
+        button.addEventListener("click", () => openScheduleJournal(groupId, subjectId, group, date, subject, source));
       }
       body.append(button);
     }

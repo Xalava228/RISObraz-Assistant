@@ -27,16 +27,16 @@ function currentMonday() {
   return [monday.getFullYear(), String(monday.getMonth() + 1).padStart(2, "0"), String(monday.getDate()).padStart(2, "0")].join("-");
 }
 
-async function mountSite(page: Page, journal: unknown, onTopic: (body: any) => any, timetableGroup: unknown = group) {
+async function mountSite(page: Page, journal: unknown, onTopic: (body: any) => any, timetableGroup: unknown = group, course = subject) {
   await page.clock.setFixedTime(new Date(2026, 11, 9, 12));
   const fixture: Record<string, unknown> = {
     health: {ok: true},
     session: {authenticated: true, profile: {key: "test", name: "Примеров Иван"}},
     "gradebook/groups": [group],
     "gradebook/settings": {},
-    "gradebook/groups/1/entries": [period],
+    "gradebook/groups/1/entries": [{...period, scheduleSubjects: [course]}],
     "schedule/teachers": [{id: 3, lastName: "Примеров", firstName: "Иван"}],
-    "schedule/timetable": {days: [{date: currentMonday(), lessons: [{lessons: [{studentGroup: timetableGroup, studentGroupId: 1, scheduleSubject: subject}]}]}]},
+    "schedule/timetable": {days: [{date: currentMonday(), lessons: [{lessons: [{studentGroup: timetableGroup, studentGroupId: 1, scheduleSubject: course}]}]}]},
     "gradebook/entries/7/subjects/44": journal,
   };
   await page.route("**/*", async route => {
@@ -94,6 +94,30 @@ test("Выдать занятие подбирает свободную дату
       expected: {}, issued: 0, hours: 2, deadline: "2026-12-11",
     });
   } finally { await browser.close(); }
+});
+
+test("Подгруппа видит только практику в КТП, поиске, планировании и при выдаче через плюс", async () => {
+  const browser = await chromium.launch({channel: "chromium"});
+  try {
+    const page = await browser.newPage({viewport:{width:390,height:844}});
+    const journal = freeJournal();
+    journal.workingProgram.topics[0].lessons.push(
+      {id:11,name:"ЛПР № 1. Маски",duration:2}, {id:12,name:"ПР №2. Контур",duration:2});
+    const course = {...subject, name:"Дизайн/2 подгр."};
+    await mountSite(page, journal, () => assert.fail("Не должно быть выдачи"), group, course);
+    await page.locator(".journal-topics").click();
+    const names = ["ЛПР № 1. Маски","ПР №2. Контур"];
+    await expect(page.locator(".ktp-activity-name")).toHaveText(names);
+    await expect(page.locator(".ktp-heading-meta")).toContainText("1 тема · 2 работы · 4 ч в плане");
+    await expect(page.getByRole("button",{name:"Запланировать"})).toHaveCount(2);
+    await page.getByLabel("Поиск по темам КТП").fill("Свободная работа");
+    await expect(page.locator(".ktp-card:visible")).toHaveCount(0);
+    await page.locator(".ktp-plus").last().click();
+    await page.getByLabel("Работа по КТП").click();
+    await expect(page.locator(".work-results .work-name")).toHaveText(names);
+    await page.getByLabel("Найти работу").fill("Свободная");
+    await expect(page.locator(".work-results .work-name")).toHaveCount(0);
+  } finally {await browser.close();}
 });
 
 test("Выдать занятие без свободных пар объясняет отказ и не включает подтверждение", async () => {
