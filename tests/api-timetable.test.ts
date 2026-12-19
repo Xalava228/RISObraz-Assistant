@@ -1,7 +1,49 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createTimetable, firstTeachingDay, pairLabel } from "../api/public/timetable.js";
+import { createTimetable, firstTeachingDay, pairLabel, teachingGroups } from "../api/public/timetable.js";
 import { academicWeek, datesBetween, semester, weekRange } from "../api/public/calendar.js";
+
+test("Фильтр групп запрашивает по два периода и не продолжает после отмены или ошибки", async () => {
+  const range = {teacher:"3",from:"2026-09-01",to:"2026-12-31"};
+  const first = Promise.withResolvers<unknown>();
+  const second = Promise.withResolvers<unknown>();
+  let calls = 0;
+  let current = true;
+  const result = teachingGroups(() => (++calls === 1 ? first : second).promise, range, () => current);
+  assert.equal(calls, 2);
+  current = false;
+  second.resolve({days:[]});
+  first.resolve({days:[]});
+  await result;
+  assert.equal(calls, 2);
+
+  const blocker = Promise.withResolvers<unknown>();
+  calls = 0;
+  const failed = teachingGroups(async () => {
+    if (++calls === 1) return blocker.promise;
+    throw Error("offline");
+  }, range, () => true);
+  await assert.rejects(failed, /offline/);
+  blocker.resolve({days:[]});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 2);
+});
+
+test("Фильтр групп принимает сокращённые и полные ответы, пропускает повторы и чужие даты", async () => {
+  const seen: string[] = [];
+  const groups = await teachingGroups(async (url: string) => {
+    const params = new URL(url, "http://localhost").searchParams;
+    assert.equal(params.get("view"), "groups");
+    seen.push(params.get("from")!);
+    if (params.get("from") === "2026-09-01") return {groupIds:["5","8"]};
+    return {days:[
+      {date:"2026-10-12",lessons:[{lessons:[{studentGroupId:8},{group:{id:3}}]}]},
+      {date:"2026-11-02",lessons:[{lessons:[{studentGroupId:7}]}]},
+    ]};
+  }, {teacher:"3",from:"2026-09-01",to:"2026-10-31"}, () => true);
+  assert.deepEqual(seen, ["2026-09-01", "2026-10-02"]);
+  assert.deepEqual(groups, new Set(["5","8","3"]));
+});
 
 test("Номер пары определяется часами в сетке звонков, включая окна и объединённые пары", () => {
   assert.equal(pairLabel({ring: 1, duration: 2}), "1-я пара");

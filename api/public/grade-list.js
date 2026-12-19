@@ -214,7 +214,8 @@ export function openGradeList({students, lessons, labels, student, lesson, conte
       row.note.textContent = "Сохраняем";
       try {
         if (!context.current()) throw Error("Открыт другой журнал. Проверьте последние записи.");
-        journal = await save(row.person, column, task, value, kind);
+        // Intermediate saves are verified individually. Only the last needs the full table.
+        journal = await save(row.person, column, task, value, kind, queue.length > 1);
         if (!dialog.open) return;
         // A verified response can omit its journal. In that case refresh on close.
         if (journal) {

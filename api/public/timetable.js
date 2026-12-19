@@ -5,28 +5,47 @@ export function scheduleDays(raw) {
   return Array.isArray(days) ? days : null;
 }
 
-// Each request may span at most 31 dates. Keep only group IDs from this semester.
-export async function teachingGroups(request, {teacher, from, to}, current) {
+export function timetableGroupIds(data, from, to) {
+  const days = scheduleDays(data);
+  if (!days) throw new Error("Портал не вернул расписание преподавателя.");
   const ids = new Set();
-  let start = from;
-  while (start <= to && current()) {
-    const last = shiftDay(start, 30);
-    const end = last < to ? last : to;
-    const params = new URLSearchParams({teacherId: teacher, from: start, to: end});
-    const days = scheduleDays(await request("/api/schedule/timetable?" + params));
-    if (!days) throw new Error("Портал не вернул расписание преподавателя.");
-    for (const day of days) {
-      const date = scheduleDayDate(day);
-      if (date < start || date > end) continue;
-      for (const event of day.lessons ?? []) {
-        for (const lesson of event?.lessons ?? []) {
-          const id = lesson?.studentGroup?.id ?? lesson?.studentGroupId ?? lesson?.group?.id;
-          if (id) ids.add(String(id));
-        }
+  for (const day of days) {
+    const date = scheduleDayDate(day);
+    if (date < from || date > to) continue;
+    for (const event of day.lessons ?? []) {
+      for (const lesson of event?.lessons ?? []) {
+        const id = lesson?.studentGroup?.id ?? lesson?.studentGroupId ?? lesson?.group?.id;
+        if (id && /^\d+$/.test(String(id))) ids.add(String(id));
       }
     }
-    start = shiftDay(end, 1);
   }
+  return ids;
+}
+
+// Two workers leave room in the session queue for an open journal and writes.
+export async function teachingGroups(request, {teacher, from, to}, current) {
+  const ids = new Set();
+  let next = from;
+  let stopped = false;
+  async function worker() {
+    try {
+      while (!stopped && next <= to && current()) {
+        const start = next;
+        const last = shiftDay(start, 30);
+        const end = last < to ? last : to;
+        next = shiftDay(end, 1);
+        const params = new URLSearchParams({teacherId: teacher, from: start, to: end, view: "groups"});
+        const data = await request("/api/schedule/timetable?" + params);
+        if (stopped || !current()) return;
+        const values = Array.isArray(data?.groupIds) ? data.groupIds : timetableGroupIds(data, start, end);
+        for (const id of values) ids.add(String(id));
+      }
+    } catch (error) {
+      stopped = true;
+      throw error;
+    }
+  }
+  await Promise.all([worker(), worker()]);
   return ids;
 }
 

@@ -4,7 +4,8 @@ import { absenceClass, absenceLabel, attendanceOptions, isAttendanceKey, pickAtt
 import { create, displayName, icon, normalizeName, unwrapArray } from "./ui.js";
 import { formatWeekCaption, toIsoDate, weekRange } from "./calendar.js";
 import { teachingGroups } from "./timetable.js";
-import { activate, api, logout } from "./session.js";
+import { activate, api, journalByDate, logout } from "./session.js";
+import { flattenSubjects, matchJournal } from "./journal-lookup.js";
 import { rosterPrefix, setupSettings, termPrefix } from "./local-data.js";
 import { subgroupControls } from "./subgroups.js";
 import {availableSlots, suggestSlot, day, lessonKey, remainingWorks, topicCode, courseInfo, topicsForCourse} from "./ktp-slots.js";
@@ -130,18 +131,6 @@ function renderGroups(groups) {
   }
 }
 
-function flattenSubjects(raw) {
-  const entries = unwrapArray(raw, ["entries", "terms", "studentGroupEntries"]);
-  const subjects = [];
-  for (const entry of entries) {
-    const nested = entry?.scheduleSubjects || entry?.subjects || [];
-    if (Array.isArray(nested)) {
-      for (const subject of nested) subjects.push({ ...subject, _term: entry, _entryId: entry.id });
-    }
-  }
-  return subjects;
-}
-
 let catalogSelection = 0;
 async function openGroup(group) {
   const groupId = group?.id ?? group?.studentGroupId;
@@ -214,7 +203,8 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
   } : undefined;
   if (!restore) content.replaceChildren(create("div", "empty", "Загружаем данные журнала…"));
   try {
-    const data = verifiedJournal ?? await api(`/api/gradebook/entries/${encodeURIComponent(entryId)}/subjects/${encodeURIComponent(subjectId)}`);
+    const data = verifiedJournal ?? await api(`/api/gradebook/entries/${encodeURIComponent(entryId)}/subjects/${encodeURIComponent(subjectId)}`,
+      {journal: true, fresh: restore});
     if (version !== journalVersion) return;
     content.replaceChildren();
     const editable = subject.editable === true;
@@ -287,9 +277,15 @@ async function openSubject(entryId, subject, group = currentGroup, restore = fal
       openTopics.append(icon("down"));
       openTopics.type = "button";
       openTopics.onclick = () => {
+        const reveal = () => {
+          if (!ktp.open || !context.current()) return;
+          ktp.querySelector("summary").focus({preventScroll: true});
+          ktp.scrollIntoView({block: "start"});
+        };
+        if (ktp.open) return reveal();
+        // Wait for lazy cards to give the page its final height before scrolling.
+        ktp.addEventListener("toggle", reveal, {once:true});
         ktp.open = true;
-        ktp.querySelector("summary").focus({preventScroll: true});
-        ktp.scrollIntoView({block: "start"});
       };
       journalTools.append(openTopics);
     }
@@ -326,25 +322,20 @@ async function openScheduleJournal(groupId, subjectId, group, lessonDate, subjec
   const content = document.querySelector("#journal-content");
   content.replaceChildren(create("div", "empty", "Подбираем учебный период и предмет журнала…"));
   try {
-    const raw = await api(`/api/gradebook/groups/${encodeURIComponent(groupId)}/entries`);
-    const matches = flattenSubjects(raw).filter((subject) => String(subject.id ?? subject.scheduleSubjectId) === String(subjectId) && subject._entryId);
-    if (version !== journalVersion) return;
     const dateKey = String(lessonDate || "").slice(0, 10);
-    const inDateRange = matches.filter((subject) => {
-      const start = String(subject._term?.startDate || "").slice(0, 10);
-      const end = String(subject._term?.endDate || "").slice(0, 10);
-      return dateKey && start && end && dateKey >= start && dateKey <= end;
-    });
-    const candidates = inDateRange;
-    if (candidates.length !== 1) {
-      throw new Error(candidates.length ? "Для этой пары найдено несколько подходящих периодов. Выберите период в списке журнала группы." : "Для этой пары не найден предмет в журнале группы.");
-    }
-    const selected = candidates[0];
+    const base = `/api/gradebook/groups/${encodeURIComponent(groupId)}`;
+    const bundle = journalByDate
+      ? await api(`${base}/subjects/${encodeURIComponent(subjectId)}?date=${encodeURIComponent(dateKey)}`, {journal: true})
+      : null;
+    const raw = bundle ? [bundle.entry] : await api(base + "/entries");
+    if (version !== journalVersion) return;
+    const {subject: selected, message} = matchJournal(raw, subjectId, dateKey);
+    if (!selected) throw new Error(message);
     const branch = courseInfo(selected).number;
     if (source?.number && branch && source.number !== branch)
       throw new Error("Подгруппы в расписании и журнале различаются. Откройте предмет через каталог.");
     if (source?.number && !branch) selected._scheduleBranch = source;
-    await openSubject(selected._entryId, selected, groupInfo,false,dateKey);
+    await openSubject(selected._entryId, selected, groupInfo, false, dateKey, null, bundle?.journal);
   } catch (error) {
     if (version !== journalVersion) return;
     content.replaceChildren(create("div", "error-box", error.message));
@@ -407,7 +398,7 @@ function describeCell(set) {
 
 // Resolve a stale cell by reading the same lesson ID, never by repeating the PUT.
 async function describeConflict(input) {
-  const data = await api(`/api/gradebook/entries/${input.entry}/subjects/${input.subject}`);
+  const data = await api(`/api/gradebook/entries/${input.entry}/subjects/${input.subject}`, {fresh: true});
   const journal = data?.gradebook || data?.data?.gradebook || data?.data || data;
   const matches = journal.lessons.filter(item => item.id === input.lesson && day(item) === input.date);
   if (matches.length !== 1 || !journal.students.some(item => item.id === input.student)) return "";
@@ -418,9 +409,9 @@ async function describeConflict(input) {
     ". Сейчас в журнале " + describeCell(current) + "." + (reasonChanged ? " Изменился комментарий к посещаемости." : "");
 }
 
-async function verifiedMark(payload) {
+async function verifiedMark(payload, minimal = false) {
   try {
-    const result = await api("/api/gradebook/grade?journal=1", {method: "PUT", body: JSON.stringify(payload)});
+    const result = await api("/api/gradebook/grade?journal=1", {method: "PUT", body: JSON.stringify(payload), minimal});
     if (result.verified !== true) throw Error("Сохранение не подтверждено.");
     return result.journal;
   } catch (error) {
@@ -778,8 +769,8 @@ function quickEntry({tools, wrapper, table, students, lessons, labels, locate, c
             style: set?.absenceType ? absenceClass(set.absenceType) : value ? gradeClass(value) : "",
           };
         },
-        save: (person, column, task, value, kind) =>
-          verifiedMark(markPayload(context.address, person, column, task, value, kind)),
+        save: (person, column, task, value, kind, minimal) =>
+          verifiedMark(markPayload(context.address, person, column, task, value, kind), minimal),
       });
     },
     pick(student, lesson) {
@@ -1046,8 +1037,13 @@ function lessonStatistics(lessons, options = {}) {
 
   grouping.addEventListener("change", render);
   search.addEventListener("input", render);
-  render();
-  details.append(summary, help, controls, status, table);
+  details.append(summary, help, controls, status);
+  details.addEventListener("toggle", () => {
+    if (details.open && !table.parentNode) {
+      render();
+      details.append(table);
+    }
+  });
   return details;
 }
 
@@ -1374,11 +1370,6 @@ function renderKtp(model, ids, refresh, context) {
   const topics = Array.isArray(program?.topics) ? program.topics : [];
   if (!program) return null;
   const section = create("details", "ktp-read-panel");
-  const planViews = [];
-  section.addEventListener("plans-changed", () => {
-    for (const showPlan of planViews) showPlan();
-    updateCounts();
-  });
   const allActivities = topics.flatMap((topic) => Array.isArray(topic.lessons) ? topic.lessons : []);
   const totalHours = allActivities.reduce((sum, activity) => sum + numberOr(activity?.duration), 0);
   const summary = create("summary", "ktp-heading");
@@ -1401,6 +1392,21 @@ function renderKtp(model, ids, refresh, context) {
       : "В КТП нет тем для общих занятий."));
     return section;
   }
+  section.addEventListener("toggle", () => {
+    if (section.open && !section.querySelector(".ktp-list")) {
+      appendKtpCards(section, model, ids, refresh, context, topics, allActivities);
+    }
+  });
+  return section;
+}
+
+function appendKtpCards(section, model, ids, refresh, context, topics, allActivities) {
+  const program = model.workingProgram;
+  const planViews = [];
+  section.addEventListener("plans-changed", () => {
+    for (const showPlan of planViews) showPlan();
+    updateCounts();
+  });
   const issued = issuedHours(model);
   const dates = new Map();
   for (const lesson of model.lessons || []) {
@@ -1528,7 +1534,6 @@ function renderKtp(model, ids, refresh, context) {
   });
   section.append(list, nothing);
   updateCounts();
-  return section;
 }
 
 function issuedHours(model) {

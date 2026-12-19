@@ -24,7 +24,7 @@ function include(name, body) {
 }
 for (const asset of assetEntries()) include(asset.name, asset.body);
 for (const file of ["server", "portal-client", "public-assets", "release", "diagnostics", "traffic",
-  "confirmed-write", "save-grade", "issue-topic", "add-task", "workspace-data"]) {
+  "confirmed-write", "save-grade", "issue-topic", "add-task", "workspace-data", "transfer", "workspace-reads"]) {
   include(file, await readFile(new URL("./" + file + ".mjs", import.meta.url)));
 }
 

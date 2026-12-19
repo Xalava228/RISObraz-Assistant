@@ -12,6 +12,18 @@ let expiry;
 let checking;
 let ended = false;
 let exiting = false;
+export let journalByDate = false;
+
+// Keep only the last response in this tab, never in browser storage. A matching
+// validator after another portal read is required before displaying it again.
+let recentJournal;
+let forgetTimer;
+let generation = 0;
+function forgetJournal() {
+  generation++;
+  clearTimeout(forgetTimer);
+  recentJournal = undefined;
+}
 
 function pendingLogout() {
   try { return localStorage.getItem(pendingKey); } catch { return null; }
@@ -41,6 +53,7 @@ function notice(text, action, callback) {
 function end({ clearLocal = true } = {}) {
   if (ended) return;
   ended = true;
+  forgetJournal();
   if (clearLocal) clearOnExit(profileKey);
   clearTimeout(expiry);
   requests.abort();
@@ -54,29 +67,49 @@ function expired() {
   restart();
 }
 
-async function request(url, options = {}) {
+async function request(url, {journal, fresh, minimal, ...options} = {}) {
   const headers = {};
   if (options.body) headers["Content-Type"] = "application/json";
   if (version) headers["X-Workspace-Version"] = version;
+  const previous = journal && !fresh && recentJournal?.url === url ? recentJournal : null;
+  const current = generation;
+  if (previous) headers["If-None-Match"] = previous.tag;
+  if (fresh) headers["X-Refresh"] = "1";
+  if (minimal) headers.Prefer = "return=minimal";
   const response = await fetch(url, { credentials: "same-origin", cache: "no-store", headers, ...options });
   if (response.status === 401 && url !== path) {
     channel?.postMessage({ type: "closed", version });
     expired();
   }
-  const data = await response.json().catch(() => null);
+  if (response.status === 304 && previous && current === generation) return JSON.parse(previous.text);
+  const text = await response.text();
+  let data;
+  try { data = JSON.parse(text); } catch { /* Report a malformed reply below. */ }
   if (!response.ok || !data) {
     const error = new Error(data?.error || "Не удалось получить ответ сервера.");
     error.status = response.status;
     throw error;
+  }
+  const tag = journal && response.headers.get("etag");
+  if (tag && version && !ended && current === generation) {
+    recentJournal = {url, tag, text};
+    clearTimeout(forgetTimer);
+    forgetTimer = setTimeout(() => { recentJournal = undefined; }, 60000);
   }
   return data;
 }
 
 export async function api(url, options) {
   if (ended) throw new Error("Сеанс завершён.");
-  const result = await request(url, { ...options, signal: requests.signal });
-  if (ended) throw new Error("Сеанс завершён.");
-  return result;
+  const writing = options?.method && options.method !== "GET";
+  if (writing) forgetJournal();
+  try {
+    const result = await request(url, { ...options, signal: requests.signal });
+    if (ended) throw new Error("Сеанс завершён.");
+    return result;
+  } finally {
+    if (writing) forgetJournal();
+  }
 }
 
 export async function logout() {
@@ -123,6 +156,8 @@ window.addEventListener("storage", event => {
 });
 
 export function activate(session, signedIn = false) {
+  forgetJournal();
+  journalByDate = session.features?.journalByDate === true;
   version = session.version;
   profileKey = session.profile?.key;
   if (!version) return true; // Standalone read-only preview.

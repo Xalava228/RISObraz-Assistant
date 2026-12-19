@@ -6,10 +6,13 @@ import { isIP } from "node:net";
 import { RequestBudget } from "./traffic.mjs";
 import { PortalClient, PortalError, assertWritesEnabled, writesEnabled } from "./portal-client.mjs";
 import { diagnostics } from "./diagnostics.mjs";
+import { acceptsGzip, sendWorkspace } from "./transfer.mjs";
 import { saveGrade } from "./save-grade.mjs";
 import { issueTopic } from "./issue-topic.mjs";
 import { addTask } from "./add-task.mjs";
-import { entriesView, groupsView, journalView, teachersView, timetableView } from "./workspace-data.mjs";
+import { groupsView, journalView, teachersView, timetableView } from "./workspace-data.mjs";
+import { WorkspaceReads } from "./workspace-reads.mjs";
+import { timetableGroupIds } from "./public/timetable.js";
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.RISOBRAZ_API_PORT || 4179);
@@ -38,7 +41,9 @@ setInterval(() => {
   const now = Date.now();
   budget.prune(now);
   for (const [id, session] of sessions) {
+    session.reads.prune();
     if (session.expiresAt <= now || !session.client.authenticated) {
+      session.reads.clear();
       session.client.invalidate();
       sessions.delete(id);
     }
@@ -73,6 +78,7 @@ function currentSession(request) {
   const session = sessions.get(id);
   if (!id || !session) return undefined;
   if (!session.client.authenticated || session.expiresAt <= Date.now()) {
+    session.reads.clear();
     session.client.invalidate();
     sessions.delete(id);
     return undefined;
@@ -84,6 +90,7 @@ function sessionView(session) {
   if (!session) return { authenticated: false };
   return {
     authenticated: true, profile: session.client.profile, version: session.version,
+    features: {journalByDate: true},
     remainingMs: Math.max(0, session.expiresAt - Date.now()),
   };
 }
@@ -202,17 +209,21 @@ function validDate(value) {
 function sendStatic(response, pathname) {
   const asset = publicAsset(pathname);
   if (!asset) return sendJson(response, 404, { error: "Страница не найдена." });
+  const gzip = asset.gzip && acceptsGzip(response.req.headers["accept-encoding"]);
+  const body = gzip ? asset.gzip : asset.body;
   response.writeHead(200, {
+    "Vary": "Accept-Encoding",
+    ...(gzip && {"Content-Encoding":"gzip"}),
     "Cache-Control": "no-store",
     "Content-Security-Policy": "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self'",
-    "Content-Length": asset.body.length,
+    "Content-Length": body.length,
     "X-RIS-Build": build,
     "Content-Type": asset.type,
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
   });
-  response.end(asset.body);
+  response.end(body);
 }
 
 async function handleApi(request, response, url) {
@@ -233,6 +244,7 @@ async function handleApi(request, response, url) {
       uptimeSeconds: Math.floor(process.uptime()),
       writesEnabled: await writesEnabled(),
       lastFiveMinutes: diagnostics.snapshot(),
+      ...(url.searchParams.get("timing") === "1" && {journal: diagnostics.journalTiming()}),
     });
     return;
   }
@@ -263,10 +275,11 @@ async function handleApi(request, response, url) {
     }
     if (previous) {
       sessions.delete(previous.id);
+      previous.reads.clear();
       previous.client.invalidate();
     }
     const id = randomBytes(32).toString("base64url");
-    const session = { client, version: randomBytes(16).toString("base64url"), expiresAt: Date.now() + SESSION_TTL_MS };
+    const session = { client, reads: new WorkspaceReads(client), version: randomBytes(16).toString("base64url"), expiresAt: Date.now() + SESSION_TTL_MS };
     sessions.set(id, session);
     sendJson(response, 201, sessionView(session), { "Set-Cookie": sessionCookie(request, id) });
     return;
@@ -278,6 +291,7 @@ async function handleApi(request, response, url) {
     if (active) {
       checkVersion(request, active);
       sessions.delete(active.id);
+      active.reads.clear();
       void active.client.logout().catch(() => {});
     }
     sendJson(response, 200, { authenticated: false }, { "Set-Cookie": sessionCookie(request) });
@@ -292,6 +306,18 @@ async function handleApi(request, response, url) {
 
   checkVersion(request, active);
   const writing = request.method !== "GET";
+  const start = performance.now();
+  function send(data, journal = false) {
+    return sendWorkspace(response, data, {
+      start,
+      scope: journal ? active.id : null,
+      report: journal ? (load, elapsed, bytes) => diagnostics.recordJournal(load, elapsed, bytes) : null,
+      check: () => {
+        if (!active.client.authenticated || active.expiresAt <= Date.now())
+          throw new PortalError("Сеанс завершён. Войдите снова.",401);
+      },
+    });
+  }
   if (writing) requireSameOrigin(request);
   const wait = budget.retryAfter(active.client.profile.key, writing);
   if (wait) throw new PortalError("Много запросов. Повторите через " + wait + " с.", 429, wait);
@@ -301,21 +327,28 @@ async function handleApi(request, response, url) {
     await assertWritesEnabled();
     const write = pathname.endsWith("/topic") ? issueTopic : pathname.endsWith("/task") ? addTask : saveGrade;
     const input = await readJson(request);
-    const result = await write(active.client, input, {includeJournal: url.searchParams.get("journal") === "1"});
+    const minimal = write === saveGrade && request.headers.prefer === "return=minimal";
+    let result;
+    active.reads.clear();
+    try {
+      result = await write(active.client, input, {includeJournal: !minimal && url.searchParams.get("journal") === "1"});
+    } finally {
+      active.reads.clear();
+    }
     if (result.journal) {
       // A failure preparing the view must not turn a verified write into a failed write.
       try { result.journal = journalView(result.journal); }
       catch { delete result.journal; }
     }
-    sendJson(response, 200, result);
+    await send(result);
     return;
   }
   if (pathname === "/api/gradebook/groups" && request.method === "GET") {
-    sendJson(response, 200, groupsView(await active.client.getGradebookGroups()));
+    await send(groupsView(await active.client.getGradebookGroups()));
     return;
   }
   if (pathname === "/api/schedule/teachers" && request.method === "GET") {
-    sendJson(response, 200, teachersView(await active.client.getScheduleTeachers()));
+    await send(teachersView(await active.client.getScheduleTeachers()));
     return;
   }
   if (pathname === "/api/schedule/timetable" && request.method === "GET") {
@@ -333,15 +366,27 @@ async function handleApi(request, response, url) {
     ) {
       throw new PortalError("Проверьте преподавателя и даты расписания.", 400);
     }
-    sendJson(response, 200, timetableView(await active.client.getTeacherTimetable(teacherId, dayFrom, dayTo)));
+    const data = await active.client.getTeacherTimetable(teacherId, dayFrom, dayTo);
+    await send(url.searchParams.get("view") === "groups"
+      ? {groupIds: [...timetableGroupIds(data, dayFrom, dayTo)]}
+      : timetableView(data));
     return;
   }
 
-  let match = pathname.match(/^\/api\/gradebook\/groups\/([^/]+)\/entries$/);
+  let match = pathname.match(/^\/api\/gradebook\/groups\/([^/]+)\/subjects\/([^/]+)$/);
+  if (match && request.method === "GET") {
+    const groupId = numericId(match[1]);
+    const subjectId = numericId(match[2]);
+    const date = url.searchParams.get("date");
+    if (!groupId || !subjectId || !validDate(date)) throw new PortalError("Проверьте группу, предмет и дату.", 400);
+    await send(await active.reads.byDate(groupId, subjectId, date), true);
+    return;
+  }
+  match = pathname.match(/^\/api\/gradebook\/groups\/([^/]+)\/entries$/);
   if (match && request.method === "GET") {
     const groupId = numericId(match[1]);
     if (!groupId) throw new PortalError("Некорректный идентификатор группы.", 400);
-    sendJson(response, 200, entriesView(await active.client.getGroupEntries(groupId), await writesEnabled()));
+    await send(await active.reads.entries(groupId));
     return;
   }
 
@@ -350,7 +395,9 @@ async function handleApi(request, response, url) {
     const entryId = numericId(match[1]);
     const subjectId = numericId(match[2]);
     if (!entryId || !subjectId) throw new PortalError("Некорректный идентификатор предмета.", 400);
-    sendJson(response, 200, journalView(await active.client.getSubjectJournal(entryId, subjectId), !!match[3]));
+    const roster = Boolean(match[3]);
+    const fresh = request.headers["x-refresh"] === "1";
+    await send(await active.reads.journal(entryId, subjectId, {roster, fresh}), !roster);
     return;
   }
 

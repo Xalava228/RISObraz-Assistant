@@ -573,6 +573,7 @@ test("Ввод по списку с фамилии держит темп кла�
       days:[{date:lesson.date,lessons:[{lessons:[{studentGroup:{id:1},scheduleSubject:subject}]}]}],
     }}));
     const writes: unknown[] = [];
+    const smallReplies: boolean[] = [];
     await page.route("**/api/gradebook/groups/1/entries", route => route.fulfill({json: [
       {id: 4, startDate: "2000-01-01", endDate: "2099-12-31", scheduleSubjects: [subject]},
     ]}));
@@ -583,7 +584,9 @@ test("Ввод по списку с фамилии держит темп кла�
       if (writes.length === 1) await pending;
       markSets[body.student] = body.kind === "attendance"
         ? {absenceType:body.value} : {marks:{11:{value:body.value}}};
-      await route.fulfill({json:{verified:true,journal}});
+      const minimal = route.request().headers().prefer === "return=minimal";
+      smallReplies.push(minimal);
+      await route.fulfill({json: minimal ? {verified:true} : {verified:true,journal}});
     });
     await page.goto(base);
     await page.locator("#today-content .lesson-card").first().click();
@@ -608,6 +611,7 @@ test("Ввод по списку с фамилии держит темп кла�
     await expect.poll(() => writes.length).toBe(1);
     release();
     await expect(modal.locator(".list-saved")).toHaveCount(11);
+    assert.deepEqual(smallReplies, [false, ...Array(9).fill(true), false]);
     assert.deepEqual(writes, ["Five","Two","IsAbsentByNotValidReason","Five","Two","Two","Two","Three","Five","Four","Five"].map(
       (value,i) => [i === 0 ? 2 : i+5, 71, i === 2 ? undefined : 11, value, null]));
     await modal.getByRole("button",{name:"Закрыть"}).click();
@@ -985,6 +989,70 @@ async function signIn(base: string, login = "fixture", existingCookie = "") {
   assert.ok(session.version && !cookie.includes(session.version));
   return {...headers, cookie, "x-workspace-version": session.version};
 }
+
+test("Большой журнал сжимается, запрет gzip и приватность сеанса соблюдаются", () => withServer(false, async base => {
+  const headers = await signIn(base);
+  for (const path of ["/api/gradebook/entries/1/subjects/9","/app.js"]) {
+    const read = (encoding:string) => fetch(base+path,{headers:{...headers,"accept-encoding":encoding}});
+    const compressed = await read("gzip");
+    const plain = await read("gzip;q=0, *;q=1");
+    assert.equal(compressed.headers.get("content-encoding"),"gzip");
+    assert.match(compressed.headers.get("vary")!,/Accept-Encoding/i);
+    assert.equal(plain.headers.get("content-encoding"),null);
+    assert.equal(compressed.headers.get("cache-control"),"no-store");
+    assert.equal(await compressed.text(), await plain.text());
+  }
+  const session = await fetch(base+"/api/session",{headers});
+  assert.equal(session.headers.get("content-encoding"),null);
+  assert.equal(session.headers.get("etag"),null);
+}));
+
+test("Для фильтра по семестру API передаёт только номера групп", () => withServer(false, async base => {
+  const headers = await signIn(base,"teacher");
+  const url = base+"/api/schedule/timetable?teacherId=3&from=2026-11-01&to=2026-11-30";
+  assert.deepEqual(await (await fetch(url+"&view=groups",{headers})).json(), {groupIds:["3"]});
+  const full = await (await fetch(url,{headers})).json();
+  assert.equal(full.days[0].lessons[0].lessons[0].studentGroup.name, "Учебная группа");
+}));
+
+test("Переход из расписания получает свежий журнал одним запросом, повтор экономит чтение периода и тело", () => withServer(false, async base => {
+  const headers = await signIn(base,"teacher");
+  const count = async () => (await (await fetch(base+"/api/diagnostics",{headers:{"x-ris-check":"1"}})).json()).lastFiveMinutes.responses;
+  const url = base+"/api/gradebook/groups/3/subjects/2?date=2026-11-06";
+  const first = await fetch(url,{headers});
+  assert.equal(first.status,200);
+  const payload = await first.json();
+  assert.equal(payload.entry.id,1);
+  assert.equal(payload.journal.students[0].id,5);
+  assert.doesNotMatch(JSON.stringify(payload),/hidden/);
+  const tag = first.headers.get("etag")!;
+  assert.ok(tag);
+  assert.match(first.headers.get("server-timing")!,/load;dur=/);
+  const before = await count();
+  const repeat = await fetch(url,{headers:{...headers,"if-none-match":tag}});
+  assert.equal(repeat.status,304);
+  assert.equal((await count())-before,1);
+  const timingUrl = base + "/api/diagnostics?timing=1";
+  assert.equal((await fetch(timingUrl,{headers:{"x-ris-check":"1",origin:base}})).status,404);
+  const stats = await (await fetch(timingUrl,{headers:{"x-ris-check":"1"}})).json();
+  assert.equal(stats.journal.count,2);
+  assert.equal(stats.journal.unchanged,1);
+  assert.ok(stats.journal.bytes > 0);
+  const other = await signIn(base,"second");
+  assert.equal((await fetch(url,{headers:{...other,"if-none-match":tag}})).status,200);
+  assert.equal((await fetch(url.replace("2026-11","2027-01"),{headers})).status,404);
+  assert.equal((await fetch(url.replace("11-06","11-32"),{headers})).status,400);
+  const grade = {group:3,entry:1,subject:2,student:5,task:6,title:"Макет",date:"2026-11-06",lesson:4,expected:null,value:"Five",kind:"grade"};
+  const response = await fetch(base+"/api/gradebook/grade?journal=1", {method:"PUT",
+    headers:{...headers,prefer:"return=minimal"},body:JSON.stringify(grade)});
+  assert.deepEqual(await response.json(),{verified:true});
+  const updated = await fetch(url,{headers:{...headers,"if-none-match":tag}});
+  assert.equal(updated.status,200);
+  assert.equal((await updated.json()).journal.lessons[0].markSets[5].marks[6].value,"Five");
+  assert.notEqual(updated.headers.get("etag"),tag);
+  await fetch(base+"/api/session",{method:"DELETE",headers});
+  assert.equal((await fetch(url,{headers:{...headers,"if-none-match":tag}})).status,401);
+}));
 
 test("Старая вкладка не может записать оценку или закрыть новый сеанс", () => withServer(false, async base => {
   const a = await signIn(base);

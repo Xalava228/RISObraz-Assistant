@@ -16,7 +16,7 @@ async function get(url, headers = {}) {
 
 async function localStatus() {
   const port = Number(process.env.RISOBRAZ_API_PORT || 4179);
-  const url = "http://127.0.0.1:" + port + "/api/diagnostics";
+  const url = "http://127.0.0.1:" + port + "/api/diagnostics?timing=1";
   try {
     const [stats, health] = await Promise.all([
       get(url, { "X-RIS-Check": "1" }), get(new URL("/api/health", url)),
@@ -28,6 +28,11 @@ async function localStatus() {
       process.exitCode = 1;
     }
     const counts = data.lastFiveMinutes;
+    if (data.journal?.count) {
+      const {count, unchanged, averageLoadMs, averageEncodeMs, maxMs, bytes} = data.journal;
+      console.log(`Журналы за 5 мин · открытий ${count} · без изменений ${unchanged} · объём ${Math.round(bytes / 1000)} КБ`);
+      console.log(`На сервере в среднем · загрузка ${averageLoadMs} мс · подготовка ответа ${averageEncodeMs} мс · максимум всего ${maxMs} мс`);
+    }
     const mode = data.writesEnabled ? "запись разрешена" : "только просмотр";
     console.log(`Сервер на порту ${port} работает ${Math.floor(data.uptimeSeconds / 60)} мин, ${mode}.`);
     const { responses, failures, throttled, invalid, unconfirmed } = counts;

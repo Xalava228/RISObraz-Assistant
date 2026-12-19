@@ -8,6 +8,7 @@
     "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
     "api": "node api/server.mjs",
     "status": "node api/status.mjs",
+    "benchmark": "node tests/benchmark-journal.mjs --check",
     "check": "npm run build && npm test"
   },
   "devDependencies": {

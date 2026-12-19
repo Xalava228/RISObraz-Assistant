@@ -5,6 +5,18 @@ import { PortalClient } from "../api/portal-client.mjs";
 import { confirmedWrite } from "../api/confirmed-write.mjs";
 import { matchingRevision } from "../api/release.mjs";
 
+test("Замеры журнала агрегируются за пять минут и не меняют счётчики портала", () => {
+  const stats = new Diagnostics();
+  stats.recordJournal(300,314,1024,0);
+  stats.recordJournal(110,120,0,1000);
+  assert.deepEqual(stats.journalTiming(1000), {
+    count:2, unchanged:1, averageLoadMs:205, averageEncodeMs:12, maxMs:314, bytes:1024,
+  });
+  assert.equal(stats.journalTiming(300000).count,1);
+  assert.equal(stats.journalTiming(301000).count,0);
+  assert.equal(stats.snapshot(1000).responses,0);
+});
+
 test("Номер коммита из сборки принимается только для совпадающих файлов",()=>{
   const stamp = {build:"acbd001122334455",release:"abcd123"};
   assert.equal(matchingRevision(stamp,stamp.build),"abcd123");
